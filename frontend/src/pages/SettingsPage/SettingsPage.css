@@ -6,16 +6,16 @@
 .settings-page {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
   width: 100%;
-  animation: fadeInSettings 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: fadeInSettings 0.22s ease;
   font-family: var(--font-family-base);
 }
 
 @keyframes fadeInSettings {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -26,27 +26,26 @@
 /* Toast Notification */
 .settings-toast {
   position: fixed;
-  top: 24px;
-  right: 28px;
+  top: 20px;
+  right: 24px;
   z-index: 10000;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 20px;
-  background: rgba(16, 185, 129, 0.95);
+  gap: 9px;
+  padding: 10px 16px;
+  background: #0f172a;
   color: #ffffff;
-  border-radius: var(--radius-md, 12px);
-  box-shadow: 0 10px 25px -5px rgba(16, 185, 129, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.2);
-  font-size: 13.5px;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.28);
+  font-size: 13px;
   font-weight: 600;
-  backdrop-filter: blur(10px);
-  animation: slideInDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: slideInDown 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes slideInDown {
   from {
     opacity: 0;
-    transform: translateY(-16px);
+    transform: translateY(-12px);
   }
   to {
     opacity: 1;
@@ -58,27 +57,28 @@
 .settings-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 12px;
 }
 
 .settings-header-text h1 {
-  font-size: 24px;
-  font-weight: 800;
+  font-family: var(--font-family-display);
+  font-size: 20px;
+  font-weight: 700;
   color: var(--text-heading, #0f172a);
-  letter-spacing: var(--letter-spacing-tight, -0.015em);
-  margin: 0 0 4px 0;
+  letter-spacing: -0.02em;
+  margin: 0 0 2px 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 .settings-header-text p {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--text-muted, #64748b);
   margin: 0;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .settings-header-actions {
@@ -181,26 +181,26 @@
 }
 
 .settings-nav-item:hover {
-  background: rgba(124, 58, 237, 0.05);
-  color: var(--color-primary-royal, #7c3aed);
+  background: #f8fafc;
+  color: #0f172a;
 }
 
 .settings-nav-item.active {
-  background: linear-gradient(135deg, rgba(124, 58, 237, 0.12) 0%, rgba(236, 72, 153, 0.08) 100%);
-  color: var(--color-primary-royal, #7c3aed);
-  border-color: rgba(167, 139, 250, 0.35);
-  font-weight: 700;
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.08);
+  background: #eef2ff;
+  color: #4f46e5;
+  border-color: #c7d2fe;
+  font-weight: 600;
+  box-shadow: none;
 }
 
 .settings-nav-icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: rgba(124, 58, 237, 0.08);
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: #f1f5f9;
   color: inherit;
   flex-shrink: 0;
   transition: all 0.2s ease;

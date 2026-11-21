@@ -7,29 +7,27 @@
   padding: 24px;
   position: relative;
   overflow: hidden;
-  background: 
-    radial-gradient(1000px circle at 15% 15%, rgba(124, 58, 237, 0.12), transparent 55%),
-    radial-gradient(900px circle at 85% 30%, rgba(236, 72, 153, 0.1), transparent 50%),
-    radial-gradient(800px circle at 50% 85%, rgba(59, 130, 246, 0.08), transparent 50%),
-    #f6f8fc;
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(#cbd5e1 0.75px, transparent 0.75px),
+    radial-gradient(900px circle at 50% -10%, rgba(79, 70, 229, 0.08), transparent 60%);
+  background-size: 24px 24px, 100% 100%;
 }
 
 .login-card {
   width: 100%;
-  max-width: 440px;
-  background: var(--glass-bg-elevated);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: var(--glass-border);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 24px 60px -15px rgba(124, 58, 237, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.8) inset;
-  padding: 40px 36px;
+  max-width: 420px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 16px 40px -12px rgba(15, 23, 42, 0.12), 0 4px 12px -4px rgba(15, 23, 42, 0.05);
+  padding: 36px 32px;
   position: relative;
   z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  animation: loginCardFadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  gap: 22px;
+  animation: loginCardFadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes loginCardFadeIn {

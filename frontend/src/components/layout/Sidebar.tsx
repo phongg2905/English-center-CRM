@@ -48,33 +48,31 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggleCollapse })
           {
             to: '/dashboard',
             label: 'Tổng quan',
-            icon: <LayoutDashboard size={19} />,
+            icon: <LayoutDashboard size={18} />,
             roles: ROUTE_PERMISSIONS.dashboard,
           },
           {
             to: '/leads',
             label: 'Tuyển sinh & Leads',
-            icon: <Users size={19} />,
-            badge: '3',
+            icon: <Users size={18} />,
             roles: ROUTE_PERMISSIONS.leads,
           },
           {
             to: '/tests',
             label: 'Khảo thí & Test',
-            icon: <ClipboardCheck size={19} />,
-            badge: '2',
+            icon: <ClipboardCheck size={18} />,
             roles: ROUTE_PERMISSIONS.tests,
           },
           {
             to: '/students',
             label: 'Học viên & Ghi danh',
-            icon: <GraduationCap size={19} />,
+            icon: <GraduationCap size={18} />,
             roles: ROUTE_PERMISSIONS.students,
           },
           {
             to: '/classes',
             label: 'Lớp học & Khóa học',
-            icon: <BookOpen size={19} />,
+            icon: <BookOpen size={18} />,
             roles: ROUTE_PERMISSIONS.classes,
           },
         ],
@@ -85,25 +83,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggleCollapse })
           {
             to: '/reports',
             label: 'Báo cáo & Thống kê',
-            icon: <BarChart3 size={19} />,
+            icon: <BarChart3 size={18} />,
             roles: ROUTE_PERMISSIONS.reports,
           },
           {
             to: '/staff',
             label: 'Nhân sự & Giảng viên',
-            icon: <Briefcase size={19} />,
+            icon: <Briefcase size={18} />,
             roles: ROUTE_PERMISSIONS.staff,
           },
           {
             to: '/audit-logs',
             label: 'Nhật ký hoạt động',
-            icon: <ShieldCheck size={19} />,
+            icon: <ShieldCheck size={18} />,
             roles: ROUTE_PERMISSIONS.auditLogs,
           },
           {
             to: '/settings',
             label: 'Cài đặt hệ thống',
-            icon: <Settings size={19} />,
+            icon: <Settings size={18} />,
             roles: ROUTE_PERMISSIONS.settings,
           },
         ],
@@ -132,11 +130,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggleCollapse })
   };
 
   const handleUserCardClick = () => {
-    if (hasRequiredRole(user?.role, ROUTE_PERMISSIONS.settings)) {
-      navigate('/settings');
-    } else {
-      navigate('/dashboard');
-    }
+    navigate('/profile');
   };
 
   return (

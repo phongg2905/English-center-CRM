@@ -7,16 +7,16 @@
 .students-page-container {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   padding: 0;
-  min-height: calc(100vh - 120px);
+  min-height: calc(100vh - 110px);
 }
 
 /* 1. KPI Stats Grid */
 .students-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
+  gap: 12px;
 }
 
 @media (max-width: 1024px) {
@@ -33,19 +33,20 @@
 
 .students-kpi-card {
   background: #ffffff;
-  border-radius: 16px;
-  padding: 18px 20px;
-  border: 1px solid #f1f5f9;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  border-radius: 12px;
+  padding: 15px 16px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
 .students-kpi-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.05);
+  transform: translateY(-1px);
+  border-color: #cbd5e1;
+  box-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.08);
 }
 
 .kpi-info-box {
@@ -381,9 +382,9 @@
 /* 3. Students Table Card */
 .students-table-card {
   background: #ffffff;
-  border-radius: 16px;
+  border-radius: 12px;
   border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   overflow: hidden;
 }
 
@@ -400,25 +401,25 @@
 }
 
 .students-table th {
-  padding: 12px 16px;
-  font-size: 12px;
+  padding: 10px 14px;
+  font-size: 11.5px;
   font-weight: 700;
-  color: #475569;
+  color: #64748b;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.04em;
 }
 
 .students-table tbody tr {
   border-bottom: 1px solid #f1f5f9;
-  transition: background 0.15s ease;
+  transition: background 0.12s ease;
 }
 
 .students-table tbody tr:hover {
-  background: #faf5ff;
+  background: #f8fafc;
 }
 
 .students-table td {
-  padding: 14px 16px;
+  padding: 11px 14px;
   vertical-align: middle;
 }
 

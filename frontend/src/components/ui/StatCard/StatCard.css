@@ -1,35 +1,20 @@
 .ui-stat-card {
   position: relative;
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: var(--glass-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--glass-shadow);
-  padding: 20px 22px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  padding: 16px 18px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  transition: all var(--transition-normal);
-}
-
-/* Glossy top edge light reflection */
-.ui-stat-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.95), transparent);
-  pointer-events: none;
+  gap: 10px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
 }
 
 .ui-stat-card:hover {
-  transform: translateY(-2px);
-  background: var(--glass-bg-hover);
-  border-color: rgba(167, 139, 250, 0.45);
+  transform: translateY(-1px);
+  border-color: #cbd5e1;
   box-shadow: var(--glass-shadow-hover);
 }
 
@@ -40,62 +25,62 @@
 }
 
 .ui-stat-card-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--text-muted);
-  letter-spacing: -0.01em;
+  color: #64748b;
 }
 
 .ui-stat-card-icon {
   width: 32px;
   height: 32px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(124, 58, 237, 0.1);
-  color: var(--color-primary-royal);
+  background: #eef2ff;
+  color: #4f46e5;
 }
 
 .ui-stat-card-main {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .ui-stat-card-value {
-  font-size: 28px;
-  font-weight: 800;
-  color: var(--text-heading);
-  letter-spacing: var(--letter-spacing-tight);
-  line-height: 1.1;
+  font-family: var(--font-family-display);
+  font-size: 24px;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 
 .ui-stat-card-delta {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
   border-radius: var(--radius-full);
 }
 
 .ui-stat-card-delta.positive {
-  background: var(--color-success-bg);
+  background: #ecfdf5;
   color: #059669;
 }
 
 .ui-stat-card-delta.negative {
-  background: var(--color-danger-bg);
+  background: #fef2f2;
   color: #dc2626;
 }
 
 .ui-stat-sparkline {
-  margin-top: 6px;
+  margin-top: 4px;
   width: 100%;
-  height: 40px;
+  height: 36px;
   overflow: visible;
   transition: transform 0.2s ease;
 }

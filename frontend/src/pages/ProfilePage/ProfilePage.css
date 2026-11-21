@@ -4,54 +4,52 @@
    ========================================================================== */
 
 .profile-page-container {
-  padding: 24px 32px 48px;
-  max-width: 1400px;
+  padding: 0 0 28px;
+  max-width: 1320px;
   margin: 0 auto;
 }
 
 /* Page Header */
 .profile-page-header {
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 
 .profile-page-title {
-  font-family: var(--font-family-base, 'Quicksand', sans-serif);
-  font-size: 26px;
-  font-weight: 800;
+  font-family: var(--font-family-display);
+  font-size: 20px;
+  font-weight: 700;
   color: var(--text-heading, #0f172a);
-  margin: 0 0 6px;
-  letter-spacing: -0.015em;
+  margin: 0 0 3px;
+  letter-spacing: -0.02em;
 }
 
 .profile-page-subtitle {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--text-muted, #64748b);
   margin: 0;
 }
 
-/* Layout Grid: Left Hero Card (360px) + Right Details Column (1fr) */
+/* Layout Grid: Left Hero Card (340px) + Right Details Column (1fr) */
 .profile-layout-grid {
   display: grid;
-  grid-template-columns: 360px 1fr;
-  gap: 28px;
+  grid-template-columns: 340px 1fr;
+  gap: 20px;
   align-items: start;
 }
 
-/* ==========================================================================
-   LEFT COLUMN: HERO PROFILE CARD (100% Noah Thompson Reference Layout)
-   ========================================================================== */
 .profile-hero-card {
   background: #ffffff;
-  border-radius: 32px;
-  border: 1px solid rgba(226, 232, 240, 0.85);
-  box-shadow: 0 16px 36px -12px rgba(124, 58, 237, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.9) inset;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
   overflow: hidden;
   position: relative;
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .profile-hero-card:hover {
-  box-shadow: 0 24px 48px -12px rgba(124, 58, 237, 0.12);
+  border-color: #cbd5e1;
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.1);
 }
 
 /* Cover Banner */
@@ -118,8 +116,8 @@
   height: 100%;
   border-radius: 50%;
   padding: 3.5px;
-  background: linear-gradient(135deg, #7c3aed 0%, #ec4899 100%);
-  box-shadow: 0 8px 24px -2px rgba(124, 58, 237, 0.35);
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  box-shadow: 0 6px 16px -4px rgba(79, 70, 229, 0.3);
   display: flex;
   align-items: center;
   justify-content: center;
