@@ -28,6 +28,10 @@ import {
   Flame,
   Edit2,
   Trash2,
+  LayoutList,
+  FolderTree,
+  ChevronsUpDown,
+  ArrowUpDown,
 } from 'lucide-react';
 
 import { AcademicService } from '../../services/academic.service';
@@ -46,7 +50,7 @@ import { EnrollStudentWizardModal } from './EnrollStudentWizardModal';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { ReceiptPrintModal } from './ReceiptPrintModal';
 import { TransferClassModal } from './TransferClassModal';
-import { Button, CardGridSkeleton } from '../../components/ui';
+import { Button, CardGridSkeleton, PaginationBar } from '../../components/ui';
 import { useAuth } from '../../hooks/useAuth';
 import { hasRequiredRole, ACTION_PERMISSIONS } from '../../config/rbac.config';
 import './ClassesPage.css';
@@ -683,12 +687,18 @@ export const ClassesPage: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Search & Quick Filters (Course, Teacher, Schedule, Status)
+  // Search & Quick Filters (Course, Teacher, Schedule, Status, Sort & View)
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [courseSearchQuery, setCourseSearchQuery] = useState<string>('');
   const [selectedCourseFilter, setSelectedCourseFilter] = useState<string>('ALL');
   const [selectedTeacherFilter, setSelectedTeacherFilter] = useState<string>('ALL');
   const [selectedScheduleFilter, setSelectedScheduleFilter] = useState<string>('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<'PRIORITY' | 'START_DATE' | 'OCCUPANCY' | 'NAME'>('PRIORITY');
+  const [viewMode, setViewMode] = useState<'TABLE' | 'GROUPED'>('TABLE');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [copiedTableClassId, setCopiedTableClassId] = useState<number | null>(null);
 
   // Accordion Collapsible State (stores IDs of collapsed courses)
   const [collapsedCourseIds, setCollapsedCourseIds] = useState<Set<number>>(new Set());
@@ -711,7 +721,19 @@ export const ClassesPage: React.FC = () => {
     setSelectedTeacherFilter('ALL');
     setSelectedScheduleFilter('ALL');
     setSelectedStatusFilter('ALL');
+    setCurrentPage(1);
   };
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchQuery,
+    selectedCourseFilter,
+    selectedTeacherFilter,
+    selectedScheduleFilter,
+    selectedStatusFilter,
+    sortBy,
+  ]);
 
   // Modals & Drawer State
   const [selectedClass, setSelectedClass] = useState<ClassItem | null>(null);
@@ -802,19 +824,33 @@ export const ClassesPage: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  // Hỗ trợ mở nhanh lớp học từ URL (?classId=123&tab=ROSTER)
+  // Hỗ trợ mở nhanh lớp học hoặc lọc tìm kiếm từ URL (?classId=123&tab=ROSTER hoặc ?search=...)
   useEffect(() => {
     const classIdParam = searchParams.get('classId');
+    const searchParam = searchParams.get('search');
+    let mutated = false;
+    const nextParams = new URLSearchParams(searchParams);
+
+    if (searchParam !== null && searchParam.trim()) {
+      setSearchQuery(searchParam.trim());
+      nextParams.delete('search');
+      mutated = true;
+    }
+
     if (classIdParam && classes.length > 0) {
       const found = classes.find((c) => c.id === Number(classIdParam));
       if (found) {
         const tabParam = searchParams.get('tab');
         setDrawerInitialTab(tabParam === 'ROSTER' ? 'ROSTER' : 'GENERAL');
         setSelectedClass(found);
-        searchParams.delete('classId');
-        searchParams.delete('tab');
-        setSearchParams(searchParams, { replace: true });
+        nextParams.delete('classId');
+        nextParams.delete('tab');
+        mutated = true;
       }
+    }
+
+    if (mutated) {
+      setSearchParams(nextParams, { replace: true });
     }
   }, [classes, searchParams, setSearchParams]);
 
@@ -922,6 +958,84 @@ export const ClassesPage: React.FC = () => {
     });
   }, [baseFilteredClasses, selectedStatusFilter]);
 
+  // Sorted flat list of classes for Table View
+  const sortedFilteredClasses = useMemo(() => {
+    const list = [...filteredClasses];
+    if (sortBy === 'START_DATE') {
+      return list.sort((a, b) => {
+        const tA = a.startDate ? new Date(a.startDate).getTime() : Number.MAX_SAFE_INTEGER;
+        const tB = b.startDate ? new Date(b.startDate).getTime() : Number.MAX_SAFE_INTEGER;
+        return tA - tB;
+      });
+    }
+    if (sortBy === 'OCCUPANCY') {
+      return list.sort((a, b) => {
+        const rA = a.maxCapacity > 0 ? a.currentEnrolled / a.maxCapacity : 0;
+        const rB = b.maxCapacity > 0 ? b.currentEnrolled / b.maxCapacity : 0;
+        return rB - rA;
+      });
+    }
+    if (sortBy === 'NAME') {
+      return list.sort((a, b) => a.className.localeCompare(b.className, 'vi'));
+    }
+    return list.sort(compareChildClasses);
+  }, [filteredClasses, sortBy]);
+
+  // Paginated classes for flat Table View
+  const paginatedClasses = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return sortedFilteredClasses.slice(start, start + pageSize);
+  }, [sortedFilteredClasses, currentPage, pageSize]);
+
+  // Course rail counts & quick search
+  const courseClassCountMap = useMemo(() => {
+    const map = new Map<number, { total: number; active: number }>();
+    courses.forEach((c) => map.set(c.id, { total: 0, active: 0 }));
+    classes.forEach((cls) => {
+      const entry = map.get(cls.courseId) || { total: 0, active: 0 };
+      entry.total += 1;
+      if (cls.status !== 'COMPLETED' && cls.status !== 'CANCELLED') {
+        entry.active += 1;
+      }
+      map.set(cls.courseId, entry);
+    });
+    return map;
+  }, [courses, classes]);
+
+  const filteredCourseRail = useMemo(() => {
+    const q = courseSearchQuery.trim().toLowerCase();
+    const list = q
+      ? courses.filter(
+          (c) =>
+            c.courseName.toLowerCase().includes(q) ||
+            (c.courseCode || '').toLowerCase().includes(q) ||
+            (c.targetOutput || '').toLowerCase().includes(q)
+        )
+      : courses;
+    return [...list].sort((a, b) => {
+      const countA = courseClassCountMap.get(a.id)?.active || 0;
+      const countB = courseClassCountMap.get(b.id)?.active || 0;
+      if (countA > 0 && countB === 0) return -1;
+      if (countA === 0 && countB > 0) return 1;
+      return a.id - b.id;
+    });
+  }, [courses, courseSearchQuery, courseClassCountMap]);
+
+  const activeCourseObj = useMemo(() => {
+    if (selectedCourseFilter === 'ALL') return null;
+    return courses.find((c) => c.id === Number(selectedCourseFilter)) || null;
+  }, [courses, selectedCourseFilter]);
+
+  const handleCopyTableCode = (e: React.MouseEvent, classId: number, codeText: string) => {
+    e.stopPropagation();
+    if (!codeText) return;
+    navigator.clipboard?.writeText(codeText).catch(() => {});
+    setCopiedTableClassId(classId);
+    window.setTimeout(() => {
+      setCopiedTableClassId((prev) => (prev === classId ? null : prev));
+    }, 1400);
+  };
+
   // Grouped Courses with their Classes (Sorted: Courses with active classes first)
   const groupedCourseSections = useMemo(() => {
     const hasClassLevelFilter =
@@ -938,9 +1052,7 @@ export const ClassesPage: React.FC = () => {
         return true;
       })
       .map((crs) => {
-        const crsClasses = filteredClasses
-          .filter((c) => c.courseId === crs.id)
-          .sort(compareChildClasses);
+        const crsClasses = sortedFilteredClasses.filter((c) => c.courseId === crs.id);
         return {
           course: crs,
           classes: crsClasses,
@@ -969,7 +1081,7 @@ export const ClassesPage: React.FC = () => {
       });
   }, [
     courses,
-    filteredClasses,
+    sortedFilteredClasses,
     selectedCourseFilter,
     selectedTeacherFilter,
     selectedScheduleFilter,
@@ -989,6 +1101,18 @@ export const ClassesPage: React.FC = () => {
       return next;
     });
   }, []);
+
+  const allCoursesCollapsed =
+    groupedCourseSections.length > 0 &&
+    groupedCourseSections.every(({ course }) => collapsedCourseIds.has(course.id));
+
+  const handleToggleCollapseAll = () => {
+    if (allCoursesCollapsed) {
+      setCollapsedCourseIds(new Set());
+    } else {
+      setCollapsedCourseIds(new Set(groupedCourseSections.map(({ course }) => course.id)));
+    }
+  };
 
   // Bulk Selection Handlers
   const handleToggleSelectClass = useCallback((classId: number) => {
@@ -1148,216 +1272,21 @@ export const ClassesPage: React.FC = () => {
 
   const hasSelection = selectedClassIds.size > 0;
 
+  const pageClassIds = paginatedClasses.map((c) => c.id);
+  const allPageSelected =
+    pageClassIds.length > 0 && pageClassIds.every((id) => selectedClassIds.has(id));
+
+  const formatCompactTuition = (amount: number) => {
+    if (!amount) return '0đ';
+    if (amount >= 1_000_000) {
+      const m = amount / 1_000_000;
+      return `${Number.isInteger(m) ? m : m.toFixed(1)}tr`;
+    }
+    return `${Math.round(amount / 1000)}k`;
+  };
+
   return (
     <div className="classes-page-container pb-32">
-      {/* 1A. THANH ĐIỀU HƯỚNG TRẠNG THÁI (TABS) & TÁC VỤ CHÍNH (NGOÀI KHUNG TRẮNG) */}
-      <div className="classes-top-action-bar">
-        {/* Bên trái: Segmented Status Tabs đếm số lượng trực tiếp */}
-        <div
-          className="status-segmented-tabs"
-          role="tablist"
-          aria-label="Lọc nhanh theo trạng thái lớp"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedStatusFilter === 'ALL'}
-            className={`status-tab-btn ${selectedStatusFilter === 'ALL' ? 'active' : ''}`}
-            onClick={() => setSelectedStatusFilter('ALL')}
-          >
-            <span>Tất cả</span>
-            <span className="status-tab-count">{statusCounts.ALL}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedStatusFilter === 'AVAILABLE'}
-            className={`status-tab-btn ${selectedStatusFilter === 'AVAILABLE' ? 'active' : ''}`}
-            onClick={() => setSelectedStatusFilter('AVAILABLE')}
-          >
-            <span className="status-tab-dot dot-green" />
-            <span>Còn chỗ</span>
-            <span className="status-tab-count">{statusCounts.AVAILABLE}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedStatusFilter === 'NEAR_FULL'}
-            className={`status-tab-btn ${selectedStatusFilter === 'NEAR_FULL' ? 'active' : ''}`}
-            onClick={() => setSelectedStatusFilter('NEAR_FULL')}
-          >
-            <span className="status-tab-dot dot-orange" />
-            <span>Sắp đầy</span>
-            <span className="status-tab-count">{statusCounts.NEAR_FULL}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedStatusFilter === 'FULL'}
-            className={`status-tab-btn ${selectedStatusFilter === 'FULL' ? 'active' : ''}`}
-            onClick={() => setSelectedStatusFilter('FULL')}
-          >
-            <span className="status-tab-dot dot-red" />
-            <span>Đã đầy</span>
-            <span className="status-tab-count">{statusCounts.FULL}</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedStatusFilter === 'ENDED'}
-            className={`status-tab-btn ${selectedStatusFilter === 'ENDED' ? 'active' : ''}`}
-            onClick={() => setSelectedStatusFilter('ENDED')}
-          >
-            <span className="status-tab-dot dot-gray" />
-            <span>Đã kết thúc</span>
-            <span className="status-tab-count">{statusCounts.ENDED}</span>
-          </button>
-        </div>
-
-        {/* Bên phải: Nhóm nút công cụ & Tạo mới toàn trang */}
-        <div className="top-global-actions">
-          <button
-            type="button"
-            className="compact-icon-btn"
-            onClick={() => loadData(false, true)}
-            disabled={isLoading || isRefreshing}
-            title="Làm mới dữ liệu"
-          >
-            <RefreshCw size={15} className={isLoading || isRefreshing ? 'animate-spin' : ''} />
-          </button>
-
-          <button
-            type="button"
-            className="compact-action-btn"
-            onClick={() => exportClassesToCSV(filteredClasses)}
-            title="Xuất danh sách lớp ra file CSV"
-          >
-            <Download size={14} />
-            <span>Xuất file</span>
-          </button>
-
-          {canManageClassesAndCourses && (
-            <>
-              <div className="top-actions-divider" />
-
-              <button
-                type="button"
-                className="compact-action-btn create-course-btn"
-                onClick={() => {
-                  setEditingCourse(null);
-                  setIsCreateCourseModalOpen(true);
-                }}
-              >
-                <Plus size={14} />
-                <span>Tạo Khóa Học</span>
-              </button>
-
-              <Button
-                variant="primary"
-                size="md"
-                iconLeft={<Plus size={15} />}
-                onClick={() => {
-                  setCreateInitialCourseId(
-                    selectedCourseFilter !== 'ALL' ? Number(selectedCourseFilter) : undefined
-                  );
-                  setIsCreateModalOpen(true);
-                }}
-                className="global-create-class-btn"
-              >
-                Tạo Lớp Mới
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* 1B. KHUNG TRẮNG 1 DÒNG DUY NHẤT: DÀNH TRỌN CHO TÌM KIẾM & BỘ LỌC */}
-      <div className="classes-compact-toolbar">
-        <div className="compact-search-box flex-1">
-          <Search size={15} className="compact-search-icon" />
-          <input
-            type="text"
-            placeholder="Tìm theo tên lớp, mã lớp, khóa học, giảng viên, phòng học..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="compact-search-input"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="compact-search-clear-btn"
-              onClick={() => setSearchQuery('')}
-              title="Xóa tìm kiếm"
-            >
-              <X size={12} />
-            </button>
-          )}
-        </div>
-
-        <div className="toolbar-inline-filters">
-          <select
-            value={selectedCourseFilter}
-            onChange={(e) => setSelectedCourseFilter(e.target.value)}
-            className={`toolbar-inline-select w-auto ${
-              selectedCourseFilter !== 'ALL' ? 'active' : ''
-            }`}
-            aria-label="Lọc theo khóa học"
-          >
-            <option value="ALL">Tất cả khóa học ({courses.length})</option>
-            {courses.map((crs) => (
-              <option key={crs.id} value={crs.id.toString()}>
-                {crs.courseName}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedTeacherFilter}
-            onChange={(e) => setSelectedTeacherFilter(e.target.value)}
-            className={`toolbar-inline-select w-auto ${
-              selectedTeacherFilter !== 'ALL' ? 'active' : ''
-            }`}
-            aria-label="Lọc theo giảng viên"
-          >
-            <option value="ALL">Giảng viên: Tất cả</option>
-            {teacherOptions.map((teacher) => (
-              <option key={teacher} value={teacher}>
-                {teacher}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedScheduleFilter}
-            onChange={(e) => setSelectedScheduleFilter(e.target.value)}
-            className={`toolbar-inline-select w-auto ${
-              selectedScheduleFilter !== 'ALL' ? 'active' : ''
-            }`}
-            aria-label="Lọc theo lịch học"
-          >
-            <option value="ALL">Mọi lịch học</option>
-            <option value="MON_WED_FRI">Thứ 2 - 4 - 6</option>
-            <option value="TUE_THU_SAT">Thứ 3 - 5 - 7</option>
-            <option value="WEEKEND">Cuối tuần</option>
-          </select>
-
-          {hasActiveFilter && (
-            <button
-              type="button"
-              className="toolbar-reset-btn"
-              onClick={handleResetFilters}
-              title="Đặt lại bộ lọc"
-            >
-              <RotateCcw size={13} />
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* BULK FEEDBACK TOAST BANNER */}
       {bulkActionMessage && (
         <div className="bulk-feedback-banner" role="status">
@@ -1374,68 +1303,753 @@ export const ClassesPage: React.FC = () => {
         </div>
       )}
 
-      {/* 2. DANH SÁCH KHÓA HỌC & CÁC LỚP THUỘC KHÓA (ACCORDION + STICKY HEADER + pb-32) */}
-      {error ? (
-        <div className="classes-empty-state">
-          <p style={{ color: '#dc2626', fontWeight: 600 }}>{error}</p>
-          <Button
-            variant="glass"
-            onClick={() => loadData(false, true)}
-            style={{ marginTop: '12px' }}
-          >
-            Thử lại
-          </Button>
-        </div>
-      ) : isLoading ? (
-        <CardGridSkeleton count={6} />
-      ) : groupedCourseSections.length === 0 ? (
-        <div className="classes-empty-state">
-          <BookOpen size={36} style={{ color: '#94a3b8', margin: '0 auto 10px auto' }} />
-          <h3>Không tìm thấy khóa học hoặc lớp học phù hợp</h3>
-          <p>Hãy thử điều chỉnh từ khóa tìm kiếm hoặc đặt lại bộ lọc.</p>
-          {hasActiveFilter && (
-            <Button variant="glass" onClick={handleResetFilters}>
-              Đặt lại bộ lọc
-            </Button>
+      {/* MASTER-DETAIL WORKSPACE: LEFT COURSE DIRECTORY + RIGHT CLASS WORKSPACE */}
+      <div className="classes-master-layout">
+        {/* LEFT RAIL: COMPACT COURSE DIRECTORY */}
+        <aside className="courses-rail" aria-label="Danh mục khóa học">
+          <div className="courses-rail-header">
+            <div className="courses-rail-title-wrap">
+              <BookOpen size={15} className="courses-rail-title-icon" />
+              <span className="courses-rail-title">Khóa học</span>
+              <span className="courses-rail-count">{courses.length}</span>
+            </div>
+            {canManageClassesAndCourses && (
+              <button
+                type="button"
+                className="courses-rail-add-btn"
+                onClick={() => {
+                  setEditingCourse(null);
+                  setIsCreateCourseModalOpen(true);
+                }}
+                title="Tạo khóa học mới"
+              >
+                <Plus size={14} />
+                <span>Thêm</span>
+              </button>
+            )}
+          </div>
+
+          {/* Course quick search (scales smoothly for many courses) */}
+          <div className="courses-rail-search">
+            <Search size={13} className="courses-rail-search-icon" />
+            <input
+              type="text"
+              value={courseSearchQuery}
+              onChange={(e) => setCourseSearchQuery(e.target.value)}
+              placeholder="Tìm nhanh khóa học..."
+              className="courses-rail-search-input"
+            />
+            {courseSearchQuery && (
+              <button
+                type="button"
+                className="courses-rail-search-clear"
+                onClick={() => setCourseSearchQuery('')}
+                aria-label="Xóa tìm khóa học"
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+
+          <div className="courses-rail-list">
+            {/* All courses item */}
+            <button
+              type="button"
+              className={`course-rail-item all-item ${
+                selectedCourseFilter === 'ALL' ? 'active' : ''
+              }`}
+              onClick={() => setSelectedCourseFilter('ALL')}
+            >
+              <div className="course-rail-item-top">
+                <span className="course-rail-name">Tất cả khóa học</span>
+                <span className="course-rail-badge">{classes.length}</span>
+              </div>
+              <div className="course-rail-meta">
+                Hiển thị toàn bộ {courses.length} khóa đào tạo
+              </div>
+            </button>
+
+            <div className="courses-rail-divider" />
+
+            {filteredCourseRail.length === 0 ? (
+              <div className="courses-rail-empty">Không tìm thấy khóa học phù hợp.</div>
+            ) : (
+              filteredCourseRail.map((crs) => {
+                const counts = courseClassCountMap.get(crs.id) || { total: 0, active: 0 };
+                const isActive = selectedCourseFilter === crs.id.toString();
+                return (
+                  <div
+                    key={crs.id}
+                    className={`course-rail-item ${isActive ? 'active' : ''}`}
+                    onClick={() => setSelectedCourseFilter(crs.id.toString())}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedCourseFilter(crs.id.toString());
+                      }
+                    }}
+                  >
+                    <div className="course-rail-item-top">
+                      <span className="course-rail-name" title={crs.courseName}>
+                        {crs.courseName}
+                      </span>
+                      <span
+                        className={`course-rail-badge ${counts.active > 0 ? 'has-active' : ''}`}
+                        title={`${counts.active} lớp đang mở / ${counts.total} tổng số lớp`}
+                      >
+                        {counts.total}
+                      </span>
+                    </div>
+
+                    <div className="course-rail-item-bottom">
+                      <div className="course-rail-meta">
+                        {crs.targetOutput ? (
+                          <span className="course-rail-output">{crs.targetOutput}</span>
+                        ) : null}
+                        <span>{crs.totalLessons}b</span>
+                        {canViewTuition && (
+                          <span>• {formatCompactTuition(Number(crs.standardTuition))}</span>
+                        )}
+                      </div>
+
+                      {canManageClassesAndCourses && (
+                        <div
+                          className="course-rail-hover-actions"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className="course-rail-mini-btn"
+                            onClick={() => {
+                              setCreateInitialCourseId(crs.id);
+                              setIsCreateModalOpen(true);
+                            }}
+                            title={`Mở lớp mới thuộc ${crs.courseName}`}
+                          >
+                            <Plus size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="course-rail-mini-btn"
+                            onClick={() => {
+                              setEditingCourse(crs);
+                              setIsCreateCourseModalOpen(true);
+                            }}
+                            title={`Chỉnh sửa khóa ${crs.courseName}`}
+                          >
+                            <Edit2 size={11} />
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              className="course-rail-mini-btn danger"
+                              onClick={() => handleDeleteCourse(crs, counts.total)}
+                              title={`Xóa khóa ${crs.courseName}`}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* RIGHT PANE: COMPACT SEARCHABLE CLASS DIRECTORY */}
+        <div className="classes-main-pane">
+          {/* Selected Course Summary Strip (only when filtering a specific course) */}
+          {activeCourseObj && (
+            <div className="selected-course-banner">
+              <div className="selected-course-banner-info">
+                <div className="selected-course-title-row">
+                  <span className="selected-course-code">{activeCourseObj.courseCode}</span>
+                  <h2 className="selected-course-name">{activeCourseObj.courseName}</h2>
+                  {activeCourseObj.targetOutput && (
+                    <span className="course-level-badge">Đầu ra: {activeCourseObj.targetOutput}</span>
+                  )}
+                </div>
+                <div className="selected-course-specs">
+                  <span>
+                    <Clock size={13} /> {activeCourseObj.totalLessons} buổi học
+                  </span>
+                  {canViewTuition && (
+                    <span>
+                      <Wallet size={13} />{' '}
+                      <strong>
+                        {Number(activeCourseObj.standardTuition).toLocaleString('vi-VN')} đ
+                      </strong>
+                    </span>
+                  )}
+                  <span>
+                    <BookOpen size={13} /> {statusCounts.ALL} lớp thuộc khóa này
+                  </span>
+                </div>
+              </div>
+
+              <div className="selected-course-banner-actions">
+                {canManageClassesAndCourses && (
+                  <>
+                    <button
+                      type="button"
+                      className="compact-action-btn"
+                      onClick={() => {
+                        setEditingCourse(activeCourseObj);
+                        setIsCreateCourseModalOpen(true);
+                      }}
+                    >
+                      <Edit2 size={13} />
+                      <span>Sửa khóa</span>
+                    </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="compact-action-btn danger-ghost"
+                        onClick={() =>
+                          handleDeleteCourse(
+                            activeCourseObj,
+                            courseClassCountMap.get(activeCourseObj.id)?.total || 0
+                          )
+                        }
+                        title="Xóa khóa học này"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      iconLeft={<Plus size={14} />}
+                      onClick={() => {
+                        setCreateInitialCourseId(activeCourseObj.id);
+                        setIsCreateModalOpen(true);
+                      }}
+                    >
+                      Mở lớp khóa này
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 1A. TOP STATUS TABS & GLOBAL ACTIONS */}
+          <div className="classes-top-action-bar">
+            <div
+              className="status-segmented-tabs"
+              role="tablist"
+              aria-label="Lọc nhanh theo trạng thái lớp"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedStatusFilter === 'ALL'}
+                className={`status-tab-btn ${selectedStatusFilter === 'ALL' ? 'active' : ''}`}
+                onClick={() => setSelectedStatusFilter('ALL')}
+              >
+                <span>Tất cả</span>
+                <span className="status-tab-count">{statusCounts.ALL}</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedStatusFilter === 'AVAILABLE'}
+                className={`status-tab-btn ${selectedStatusFilter === 'AVAILABLE' ? 'active' : ''}`}
+                onClick={() => setSelectedStatusFilter('AVAILABLE')}
+              >
+                <span className="status-tab-dot dot-green" />
+                <span>Còn chỗ</span>
+                <span className="status-tab-count">{statusCounts.AVAILABLE}</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedStatusFilter === 'NEAR_FULL'}
+                className={`status-tab-btn ${selectedStatusFilter === 'NEAR_FULL' ? 'active' : ''}`}
+                onClick={() => setSelectedStatusFilter('NEAR_FULL')}
+              >
+                <span className="status-tab-dot dot-orange" />
+                <span>Sắp đầy</span>
+                <span className="status-tab-count">{statusCounts.NEAR_FULL}</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedStatusFilter === 'FULL'}
+                className={`status-tab-btn ${selectedStatusFilter === 'FULL' ? 'active' : ''}`}
+                onClick={() => setSelectedStatusFilter('FULL')}
+              >
+                <span className="status-tab-dot dot-red" />
+                <span>Đã đầy</span>
+                <span className="status-tab-count">{statusCounts.FULL}</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedStatusFilter === 'ENDED'}
+                className={`status-tab-btn ${selectedStatusFilter === 'ENDED' ? 'active' : ''}`}
+                onClick={() => setSelectedStatusFilter('ENDED')}
+              >
+                <span className="status-tab-dot dot-gray" />
+                <span>Đã kết thúc</span>
+                <span className="status-tab-count">{statusCounts.ENDED}</span>
+              </button>
+            </div>
+
+            <div className="top-global-actions">
+              {/* View Switcher: Flat Table vs Course Grouped */}
+              <div className="classes-view-switcher" role="group" aria-label="Chế độ hiển thị">
+                <button
+                  type="button"
+                  className={`view-switch-btn ${viewMode === 'TABLE' ? 'active' : ''}`}
+                  onClick={() => setViewMode('TABLE')}
+                  title="Xem dạng bảng gọn (có phân trang)"
+                >
+                  <LayoutList size={14} />
+                  <span>Bảng</span>
+                </button>
+                <button
+                  type="button"
+                  className={`view-switch-btn ${viewMode === 'GROUPED' ? 'active' : ''}`}
+                  onClick={() => setViewMode('GROUPED')}
+                  title="Xem gom nhóm theo khóa học"
+                >
+                  <FolderTree size={14} />
+                  <span>Nhóm khóa</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="compact-icon-btn"
+                onClick={() => loadData(false, true)}
+                disabled={isLoading || isRefreshing}
+                title="Làm mới dữ liệu"
+              >
+                <RefreshCw size={14} className={isLoading || isRefreshing ? 'animate-spin' : ''} />
+              </button>
+
+              <button
+                type="button"
+                className="compact-icon-btn"
+                onClick={() => exportClassesToCSV(sortedFilteredClasses)}
+                title="Xuất danh sách lớp ra file CSV"
+              >
+                <Download size={14} />
+              </button>
+
+              {canManageClassesAndCourses && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconLeft={<Plus size={14} />}
+                  onClick={() => {
+                    setCreateInitialCourseId(
+                      selectedCourseFilter !== 'ALL' ? Number(selectedCourseFilter) : undefined
+                    );
+                    setIsCreateModalOpen(true);
+                  }}
+                >
+                  Tạo Lớp
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* 1B. COMPACT SINGLE-ROW SEARCH & FILTER BAR */}
+          <div className="classes-compact-toolbar">
+            <div className="compact-search-box flex-1">
+              <Search size={14} className="compact-search-icon" />
+              <input
+                type="text"
+                placeholder="Tìm mã lớp, tên lớp, giảng viên, phòng học..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="compact-search-input"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="compact-search-clear-btn"
+                  onClick={() => setSearchQuery('')}
+                  title="Xóa tìm kiếm"
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+
+            <div className="toolbar-inline-filters">
+              <select
+                value={selectedTeacherFilter}
+                onChange={(e) => setSelectedTeacherFilter(e.target.value)}
+                className={`toolbar-inline-select ${
+                  selectedTeacherFilter !== 'ALL' ? 'active' : ''
+                }`}
+                aria-label="Lọc theo giảng viên"
+              >
+                <option value="ALL">Giảng viên: Tất cả</option>
+                {teacherOptions.map((teacher) => (
+                  <option key={teacher} value={teacher}>
+                    {teacher}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedScheduleFilter}
+                onChange={(e) => setSelectedScheduleFilter(e.target.value)}
+                className={`toolbar-inline-select ${
+                  selectedScheduleFilter !== 'ALL' ? 'active' : ''
+                }`}
+                aria-label="Lọc theo lịch học"
+              >
+                <option value="ALL">Mọi lịch học</option>
+                <option value="MON_WED_FRI">Thứ 2 - 4 - 6</option>
+                <option value="TUE_THU_SAT">Thứ 3 - 5 - 7</option>
+                <option value="WEEKEND">Cuối tuần</option>
+              </select>
+
+              <div className="toolbar-sort-wrap">
+                <ArrowUpDown size={13} className="toolbar-sort-icon" />
+                <select
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(e.target.value as 'PRIORITY' | 'START_DATE' | 'OCCUPANCY' | 'NAME')
+                  }
+                  className="toolbar-inline-select with-left-icon"
+                  aria-label="Sắp xếp lớp học"
+                >
+                  <option value="PRIORITY">Ưu tiên sắp đầy</option>
+                  <option value="START_DATE">Khai giảng gần nhất</option>
+                  <option value="OCCUPANCY">Sĩ số cao → thấp</option>
+                  <option value="NAME">Tên lớp A → Z</option>
+                </select>
+              </div>
+
+              {viewMode === 'GROUPED' && groupedCourseSections.length > 0 && (
+                <button
+                  type="button"
+                  className="compact-action-btn"
+                  onClick={handleToggleCollapseAll}
+                  title={allCoursesCollapsed ? 'Mở rộng tất cả khóa' : 'Thu gọn tất cả khóa'}
+                >
+                  <ChevronsUpDown size={13} />
+                  <span>{allCoursesCollapsed ? 'Mở tất cả' : 'Thu gọn'}</span>
+                </button>
+              )}
+
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  className="toolbar-reset-btn"
+                  onClick={handleResetFilters}
+                  title="Đặt lại bộ lọc"
+                >
+                  <RotateCcw size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 2. CLASS DIRECTORY CONTENT (FLAT PAGINATED TABLE OR COMPACT GROUPED ACCORDION) */}
+          {error ? (
+            <div className="classes-empty-state">
+              <p style={{ color: '#dc2626', fontWeight: 600 }}>{error}</p>
+              <Button
+                variant="glass"
+                onClick={() => loadData(false, true)}
+                style={{ marginTop: '12px' }}
+              >
+                Thử lại
+              </Button>
+            </div>
+          ) : isLoading ? (
+            <CardGridSkeleton count={6} />
+          ) : viewMode === 'TABLE' ? (
+            sortedFilteredClasses.length === 0 ? (
+              <div className="classes-empty-state">
+                <BookOpen size={34} style={{ color: '#94a3b8', margin: '0 auto 8px auto' }} />
+                <h3>Chưa tìm thấy lớp học nào phù hợp</h3>
+                <p>Hãy thử điều chỉnh bộ lọc hoặc tạo lớp học mới cho khóa đào tạo.</p>
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '10px' }}>
+                  {hasActiveFilter && (
+                    <Button variant="glass" size="sm" onClick={handleResetFilters}>
+                      Đặt lại bộ lọc
+                    </Button>
+                  )}
+                  {canManageClassesAndCourses && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      iconLeft={<Plus size={14} />}
+                      onClick={() => {
+                        setCreateInitialCourseId(
+                          selectedCourseFilter !== 'ALL' ? Number(selectedCourseFilter) : undefined
+                        );
+                        setIsCreateModalOpen(true);
+                      }}
+                    >
+                      Mở lớp mới
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="classes-table-card">
+                <div className="classes-table-scroll">
+                  <table className="classes-compact-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: '38px', textAlign: 'center' }}>
+                          <input
+                            type="checkbox"
+                            className="custom-select-checkbox"
+                            checked={allPageSelected}
+                            onChange={(e) =>
+                              handleToggleSelectCourseClasses(pageClassIds, e.target.checked)
+                            }
+                            aria-label="Chọn tất cả lớp trên trang này"
+                          />
+                        </th>
+                        <th>Lớp học & Mã lớp</th>
+                        <th>Giảng viên & Phòng</th>
+                        <th>Lịch học & Khai giảng</th>
+                        <th style={{ width: '150px' }}>Sĩ số</th>
+                        {canEnrollStudent && <th style={{ width: '112px', textAlign: 'right' }}>Thao tác</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paginatedClasses.map((cls) => {
+                        const {
+                          occupancyRate,
+                          isFullClass,
+                          isNearFull,
+                          progressTone,
+                          progressBgClass,
+                        } = getCapacityMetrics(cls);
+                        const admissionBadge = getAdmissionBadgeInfo(cls, isFullClass, isNearFull);
+                        const isEndedClass = cls.status === 'COMPLETED' || cls.status === 'CANCELLED';
+                        const canEnrollThisClass = !isFullClass && !isEndedClass;
+                        const isSelected = selectedClassIds.has(cls.id);
+                        const shortCode = formatShortClassCode(cls.classCode);
+
+                        return (
+                          <tr
+                            key={cls.id}
+                            className={`classes-table-row ${isSelected ? 'is-selected' : ''} ${
+                              isFullClass || isEndedClass ? 'is-muted' : ''
+                            }`}
+                            onClick={() => {
+                              setDrawerInitialTab('GENERAL');
+                              setSelectedClass(cls);
+                            }}
+                          >
+                            <td
+                              style={{ textAlign: 'center' }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                className="custom-select-checkbox"
+                                checked={isSelected}
+                                onChange={() => handleToggleSelectClass(cls.id)}
+                                aria-label={`Chọn lớp ${cls.className}`}
+                              />
+                            </td>
+
+                            {/* Cột 1: Tên lớp, Trạng thái, Mã lớp & Khóa học */}
+                            <td>
+                              <div className="tbl-class-title-row">
+                                <span className="tbl-class-name" title={cls.className}>
+                                  {formatShortClassName(cls.className, cls.courseName, cls.classCode)}
+                                </span>
+                                {admissionBadge && (
+                                  <span className={`class-status-badge ${admissionBadge.tone}`}>
+                                    {admissionBadge.icon}
+                                    <span>{admissionBadge.label}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="tbl-class-sub-row">
+                                <button
+                                  type="button"
+                                  className="class-row-code"
+                                  onClick={(e) => handleCopyTableCode(e, cls.id, shortCode)}
+                                  title={
+                                    copiedTableClassId === cls.id
+                                      ? 'Đã sao chép mã lớp!'
+                                      : 'Nhấn để sao chép mã lớp'
+                                  }
+                                >
+                                  <Hash size={11} />
+                                  <span>{shortCode}</span>
+                                  {copiedTableClassId === cls.id ? (
+                                    <Check size={11} className="copy-code-icon copied" />
+                                  ) : (
+                                    <Copy size={11} className="copy-code-icon" />
+                                  )}
+                                </button>
+                                {selectedCourseFilter === 'ALL' && cls.courseName && (
+                                  <span className="tbl-course-tag" title={cls.courseName}>
+                                    {cls.courseName}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Cột 2: Giảng viên & Phòng học */}
+                            <td>
+                              <div className="tbl-cell-primary">
+                                <User size={12} className="tbl-cell-icon" />
+                                <span>{formatTeacherName(cls.teacherName)}</span>
+                              </div>
+                              <div className="tbl-cell-sub">
+                                <MapPin size={12} className="tbl-cell-icon" />
+                                <span>{cls.room || 'Chưa xếp phòng'}</span>
+                              </div>
+                            </td>
+
+                            {/* Cột 3: Lịch học & Khai giảng */}
+                            <td>
+                              <div className="tbl-cell-primary">
+                                <Calendar size={12} className="tbl-cell-icon" />
+                                <span>{getScheduleLabel(cls.scheduleDays)}</span>
+                              </div>
+                              <div className="tbl-cell-sub">
+                                <Clock size={12} className="tbl-cell-icon" />
+                                <span>{cls.timeSlot}</span>
+                                {cls.startDate && (
+                                  <span className="tbl-start-date">
+                                    • KG {new Date(cls.startDate).toLocaleDateString('vi-VN')}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Cột 4: Sĩ số */}
+                            <td>
+                              <div className="capacity-inline-row">
+                                <span className="capacity-fraction-text">
+                                  <strong>
+                                    {cls.currentEnrolled}/{cls.maxCapacity}
+                                  </strong>
+                                </span>
+                                <div className="capacity-track">
+                                  <div
+                                    className={`capacity-fill tone-${progressTone} ${progressBgClass}`}
+                                    style={{ width: `${occupancyRate}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Cột 5: Ghi danh nhanh */}
+                            {canEnrollStudent && (
+                              <td style={{ textAlign: 'right' }}>
+                                <button
+                                  type="button"
+                                  className={`class-enroll-btn ${
+                                    !canEnrollThisClass ? 'disabled opacity-50 cursor-not-allowed' : ''
+                                  }`}
+                                  disabled={!canEnrollThisClass}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!canEnrollThisClass) return;
+                                    setEnrollWizardInitialClassId(cls.id);
+                                    setIsEnrollWizardOpen(true);
+                                  }}
+                                  title={
+                                    canEnrollThisClass
+                                      ? `Ghi danh học viên vào lớp ${cls.className}`
+                                      : 'Lớp đã đầy hoặc đã kết thúc'
+                                  }
+                                >
+                                  <UserPlus size={12} />
+                                  <span>Ghi danh</span>
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <PaginationBar
+                  currentPage={currentPage}
+                  totalItems={sortedFilteredClasses.length}
+                  pageSize={pageSize}
+                  onPageChange={setCurrentPage}
+                  onPageSizeChange={(size) => {
+                    setPageSize(size);
+                    setCurrentPage(1);
+                  }}
+                  pageSizeOptions={[10, 20, 30, 50]}
+                  itemLabel="lớp học"
+                />
+              </div>
+            )
+          ) : groupedCourseSections.length === 0 ? (
+            <div className="classes-empty-state">
+              <BookOpen size={34} style={{ color: '#94a3b8', margin: '0 auto 8px auto' }} />
+              <h3>Không tìm thấy khóa học hoặc lớp học phù hợp</h3>
+              <p>Hãy thử điều chỉnh từ khóa tìm kiếm hoặc đặt lại bộ lọc.</p>
+              {hasActiveFilter && (
+                <Button variant="glass" size="sm" onClick={handleResetFilters}>
+                  Đặt lại bộ lọc
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="course-groups-container">
+              {groupedCourseSections.map(({ course: crs, classes: courseClasses }) => (
+                <CourseAccordionGroup
+                  key={crs.id}
+                  course={crs}
+                  classes={courseClasses}
+                  isCollapsed={collapsedCourseIds.has(crs.id)}
+                  onToggleCollapse={handleToggleCollapseCourse}
+                  selectedClassIds={selectedClassIds}
+                  onToggleSelectClass={handleToggleSelectClass}
+                  onToggleSelectCourseClasses={handleToggleSelectCourseClasses}
+                  canManageClassesAndCourses={canManageClassesAndCourses}
+                  canEnrollStudent={canEnrollStudent}
+                  canViewTuition={canViewTuition}
+                  isAdmin={isAdmin}
+                  onOpenCreateClassForCourse={(courseId) => {
+                    setCreateInitialCourseId(courseId);
+                    setIsCreateModalOpen(true);
+                  }}
+                  onEditCourse={(courseItem) => {
+                    setEditingCourse(courseItem);
+                    setIsCreateCourseModalOpen(true);
+                  }}
+                  onDeleteCourse={handleDeleteCourse}
+                  onSelectClassDetail={(cls) => {
+                    setDrawerInitialTab('GENERAL');
+                    setSelectedClass(cls);
+                  }}
+                  onQuickEnroll={(classId) => {
+                    setEnrollWizardInitialClassId(classId);
+                    setIsEnrollWizardOpen(true);
+                  }}
+                />
+              ))}
+            </div>
           )}
         </div>
-      ) : (
-        <div className="course-groups-container pb-32">
-          {groupedCourseSections.map(({ course: crs, classes: courseClasses }) => (
-            <CourseAccordionGroup
-              key={crs.id}
-              course={crs}
-              classes={courseClasses}
-              isCollapsed={collapsedCourseIds.has(crs.id)}
-              onToggleCollapse={handleToggleCollapseCourse}
-              selectedClassIds={selectedClassIds}
-              onToggleSelectClass={handleToggleSelectClass}
-              onToggleSelectCourseClasses={handleToggleSelectCourseClasses}
-              canManageClassesAndCourses={canManageClassesAndCourses}
-              canEnrollStudent={canEnrollStudent}
-              canViewTuition={canViewTuition}
-              isAdmin={isAdmin}
-              onOpenCreateClassForCourse={(courseId) => {
-                setCreateInitialCourseId(courseId);
-                setIsCreateModalOpen(true);
-              }}
-              onEditCourse={(courseItem) => {
-                setEditingCourse(courseItem);
-                setIsCreateCourseModalOpen(true);
-              }}
-              onDeleteCourse={handleDeleteCourse}
-              onSelectClassDetail={(cls) => {
-                setDrawerInitialTab('GENERAL');
-                setSelectedClass(cls);
-              }}
-              onQuickEnroll={(classId) => {
-                setEnrollWizardInitialClassId(classId);
-                setIsEnrollWizardOpen(true);
-              }}
-            />
-          ))}
-        </div>
-      )}
+      </div>
 
       {/* FIXED FLOATING BULK ACTION BAR (Portal to document.body with smooth slide-up/down transition) */}
       {createPortal(
