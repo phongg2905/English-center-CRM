@@ -253,4 +253,45 @@ export class UserRepository {
     const res = await query(sql, [newPasswordHash, userId]);
     return res.rowCount !== null && res.rowCount > 0;
   }
+
+  /**
+   * Cập nhật thông tin hồ sơ cá nhân của người dùng đang đăng nhập
+   */
+  static async updateProfile(
+    userId: number,
+    data: { fullName?: string; phoneNumber?: string | null; avatarUrl?: string | null }
+  ): Promise<UserWithRole | null> {
+    const updates: string[] = [];
+    const params: any[] = [];
+    let pIdx = 1;
+
+    if (data.fullName !== undefined && data.fullName.trim()) {
+      updates.push(`full_name = $${pIdx++}`);
+      params.push(data.fullName.trim());
+    }
+    if (data.phoneNumber !== undefined) {
+      updates.push(`phone_number = $${pIdx++}`);
+      params.push(data.phoneNumber?.trim() || null);
+    }
+    if (data.avatarUrl !== undefined) {
+      updates.push(`avatar_url = $${pIdx++}`);
+      params.push(data.avatarUrl?.trim() || null);
+    }
+
+    if (updates.length === 0) {
+      return this.findById(userId);
+    }
+
+    updates.push(`updated_at = CURRENT_TIMESTAMP`);
+    params.push(userId);
+
+    const sql = `
+      UPDATE users
+      SET ${updates.join(', ')}
+      WHERE id = $${pIdx}
+      RETURNING id;
+    `;
+    await query(sql, params);
+    return this.findById(userId);
+  }
 }

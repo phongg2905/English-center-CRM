@@ -276,4 +276,29 @@ export class AuthService {
     await UserRepository.updatePassword(userId, newPasswordHash);
     logger.info(`✅ Người dùng ID=${userId} (${user.username}) đã đổi mật khẩu cá nhân thành công.`);
   }
+
+  /**
+   * Cập nhật thông tin hồ sơ cá nhân (fullName, phoneNumber, avatarUrl)
+   */
+  static async updateProfile(
+    userId: number,
+    dto: { fullName?: string; phoneNumber?: string | null; avatarUrl?: string | null }
+  ): Promise<UserWithRole> {
+    const existing = await UserRepository.findById(userId);
+    if (!existing) {
+      throw AppError.notFound('Không tìm thấy thông tin tài khoản người dùng');
+    }
+
+    if (dto.fullName !== undefined && dto.fullName.trim().length < 2) {
+      throw AppError.badRequest('Họ và tên phải có tối thiểu 2 ký tự');
+    }
+
+    const updated = await UserRepository.updateProfile(userId, dto);
+    if (!updated) {
+      throw AppError.internal('Không thể cập nhật thông tin hồ sơ cá nhân');
+    }
+
+    logger.info(`✅ Người dùng ID=${userId} (${updated.username}) đã cập nhật thông tin hồ sơ cá nhân.`);
+    return updated;
+  }
 }

@@ -68,6 +68,16 @@ router.post(
 );
 
 /**
+ * @route PUT /api/enrollments/student/:studentId
+ * @desc  Cập nhật hồ sơ học viên & thông tin liên hệ khẩn cấp phụ huynh (FR-CLASS-06)
+ */
+router.put(
+  '/student/:studentId',
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  EnrollmentController.updateStudentProfile
+);
+
+/**
  * @route PATCH /api/enrollments/:id/status
  * @desc  Cập nhật trạng thái đào tạo của học viên (ENROLLED | TRANSFERRED | DROPPED | COMPLETED)
  */

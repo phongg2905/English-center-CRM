@@ -930,6 +930,20 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
                               {en.email && (
                                 <div style={{ fontSize: '11px', color: '#94a3b8' }}>{en.email}</div>
                               )}
+                              {(en.emergencyContactPhone || en.emergencyContactName) && (
+                                <div
+                                  style={{
+                                    fontSize: '11px',
+                                    color: '#047857',
+                                    fontWeight: 600,
+                                    marginTop: '2px',
+                                  }}
+                                  title="Thông tin liên hệ khẩn cấp của phụ huynh (FR-CLASS-06)"
+                                >
+                                  PH: {en.emergencyContactName ? `${en.emergencyContactName} ` : ''}
+                                  {en.emergencyContactPhone ? `(${en.emergencyContactPhone})` : ''}
+                                </div>
+                              )}
                             </td>
 
                             {/* Trạng thái đào tạo */}

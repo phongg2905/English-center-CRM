@@ -174,15 +174,21 @@ export const Header: React.FC = () => {
 
   const handleGlobalSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && globalSearch.trim()) {
-      const q = globalSearch.trim().toLowerCase();
+      const raw = globalSearch.trim();
+      const q = raw.toLowerCase();
+      const encoded = encodeURIComponent(raw);
       if (q.startsWith('ielts') || q.startsWith('toeic') || q.startsWith('ge') || q.includes('lớp')) {
-        navigate('/classes');
+        navigate(`/classes?search=${encoded}`);
       } else if (user?.role === 'TEACHER') {
-        navigate('/students');
+        navigate(`/students?search=${encoded}`);
       } else if (location.pathname.includes('/leads')) {
-        navigate('/leads');
+        navigate(`/leads?search=${encoded}`);
+      } else if (location.pathname.includes('/tests')) {
+        navigate(`/tests?search=${encoded}`);
+      } else if (location.pathname.includes('/classes')) {
+        navigate(`/classes?search=${encoded}`);
       } else {
-        navigate('/students');
+        navigate(`/students?search=${encoded}`);
       }
     }
   };

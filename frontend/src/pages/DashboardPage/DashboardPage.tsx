@@ -413,7 +413,7 @@ export const DashboardPage: React.FC = () => {
     title: t.leadFullName || `Thí sinh #${t.leadId}`,
     meta: `${t.testType} · ${formatShortDate(t.testDate)} · ${t.timeSlot}${t.room ? ` · ${t.room}` : ''}`,
     badge,
-    to: '/tests',
+    to: t.leadFullName ? `/tests?search=${encodeURIComponent(t.leadFullName)}` : '/tests',
   });
 
   const tasks: TaskItem[] = useMemo(() => {
@@ -425,7 +425,7 @@ export const DashboardPage: React.FC = () => {
         title: c.className,
         meta: `${c.timeSlot || 'Chưa xếp ca'} · ${c.room || 'Chưa xếp phòng'} · ${c.currentEnrolled} học viên`,
         badge: c.classCode,
-        to: '/classes',
+        to: `/classes?classId=${c.id}`,
       }));
     }
     if (isSales) {
@@ -438,7 +438,7 @@ export const DashboardPage: React.FC = () => {
           title: l.fullName,
           meta: `${l.phoneNumber} · ${l.interest} · ${d === null ? 'Chưa liên hệ lần nào' : d === 0 ? 'Liên hệ hôm nay' : `Liên hệ lần cuối ${d} ngày trước`}`,
           badge: STAGE_META[l.pipelineStage].label,
-          to: '/leads',
+          to: `/leads?leadId=${l.id}`,
         };
       });
       const testTasks = upcomingTests.slice(0, 3).map((t) => testToTask(t, 'amber', 'Sắp thi'));

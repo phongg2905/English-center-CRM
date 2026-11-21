@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { LeadService } from '../services/lead.service';
 import { PlacementTestService } from '../services/placement-test.service';
+import { AcademicService } from '../services/academic.service';
 
 export interface NotificationItem {
   id: string;
@@ -51,16 +52,47 @@ export function useNotificationCenter() {
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Fetch operational notifications from Database
+  // Fetch operational notifications from Database (Role-aware)
   const fetchNotifications = useCallback(async (isSilent = false) => {
     try {
       if (!isSilent) setIsLoading(true);
+      let currentRole = 'ADMIN';
+      try {
+        const rawUser = localStorage.getItem('user');
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser);
+          if (parsed?.role) currentRole = String(parsed.role).toUpperCase();
+        }
+      } catch {
+        // ignore
+      }
+
+      const items: NotificationItem[] = [];
+
+      if (currentRole === 'TEACHER') {
+        const classesRes = await AcademicService.getClasses().catch(() => []);
+        (classesRes || []).slice(0, 4).forEach((cls) => {
+          const { timeStr, timestamp } = formatRelativeTime(cls.updatedAt || cls.createdAt || cls.startDate);
+          items.push({
+            id: `teacher-class-${cls.id}`,
+            type: 'SYSTEM',
+            title: `Lịch giảng dạy: ${cls.classCode}`,
+            description: `${cls.className} • Phòng ${cls.room || 'P.201'} (${cls.timeSlot}) • Sĩ số ${cls.currentEnrolled}/${cls.maxCapacity} học viên.`,
+            timeStr,
+            link: `/classes?classId=${cls.id}`,
+            timestamp,
+          });
+        });
+
+        items.sort((a, b) => b.timestamp - a.timestamp);
+        setNotifications(items);
+        return;
+      }
+
       const [leadsRes, testsRes] = await Promise.all([
         LeadService.getLeads({ limit: 5, sortBy: 'created_at', sortOrder: 'DESC' }).catch(() => null),
         PlacementTestService.getTests({ limit: 4, sortBy: 'created_at', sortOrder: 'DESC' }).catch(() => null),
       ]);
-
-      const items: NotificationItem[] = [];
 
       // 1. Leads Notifications
       if (leadsRes?.leads && leadsRes.leads.length > 0) {
@@ -75,7 +107,7 @@ export function useNotificationCenter() {
             title: `Lead mới: ${lead.fullName}`,
             description: `Đăng ký tư vấn khóa học ${course} qua kênh ${source}.`,
             timeStr,
-            link: '/leads',
+            link: `/leads?leadId=${lead.id}`,
             timestamp,
           });
         });
@@ -95,23 +127,25 @@ export function useNotificationCenter() {
             title: `Lịch thi xếp lớp: ${candidateName}`,
             description: `Ca thi ${test.testType} vào lúc ${timeSlot} ${room}.`,
             timeStr,
-            link: '/tests',
+            link: `/tests?search=${encodeURIComponent(candidateName)}`,
             timestamp,
           });
         });
       }
 
-      // 3. System milestones
-      const enrollmentTime = formatRelativeTime(Date.now() - 3600000 * 6);
-      items.push({
-        id: 'system-enrollment-goal',
-        type: 'ENROLLMENT',
-        title: 'Mục tiêu tuyển sinh tháng',
-        description: 'Đã có 18 học viên nhập học thành công. Doanh thu tích lũy đạt 350,9 triệu.',
-        timeStr: enrollmentTime.timeStr,
-        link: '/dashboard',
-        timestamp: enrollmentTime.timestamp,
-      });
+      // 3. System milestones (Revenue milestone only for ADMIN)
+      if (currentRole === 'ADMIN') {
+        const enrollmentTime = formatRelativeTime(Date.now() - 3600000 * 6);
+        items.push({
+          id: 'system-enrollment-goal',
+          type: 'ENROLLMENT',
+          title: 'Mục tiêu tuyển sinh tháng',
+          description: 'Đã có 18 học viên nhập học thành công. Doanh thu tích lũy đạt 350,9 triệu.',
+          timeStr: enrollmentTime.timeStr,
+          link: '/reports',
+          timestamp: enrollmentTime.timestamp,
+        });
+      }
 
       const capacityTime = formatRelativeTime(Date.now() - 3600000 * 26);
       items.push({

@@ -63,6 +63,18 @@ export class AuthService {
   }
 
   /**
+   * Cập nhật thông tin hồ sơ cá nhân (lưu vào PostgreSQL)
+   */
+  static async updateProfile(data: {
+    fullName?: string;
+    phoneNumber?: string;
+    avatarUrl?: string;
+  }): Promise<User> {
+    const res = await apiClient.put<ApiResponse<User>>('/auth/profile', data);
+    return res.data.data;
+  }
+
+  /**
    * Đăng xuất khỏi hệ thống
    */
   static async logout(): Promise<void> {

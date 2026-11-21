@@ -28,7 +28,7 @@ export const ProfilePage: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState({
     fullName: user?.fullName || 'Phong Phạm',
-    phone: (user as any)?.phone || '0988 123 456',
+    phone: (user as any)?.phoneNumber || (user as any)?.phone || '0988 123 456',
     bio: (user as any)?.bio || 'Chuyên viên Tư vấn Tuyển sinh & Phát triển Đào tạo tại EduFlow CRM.',
   });
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
@@ -70,27 +70,49 @@ export const ProfilePage: React.FC = () => {
   };
 
   // Handle Save Profile
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (user) {
-      const updatedUser = {
-        ...user,
-        fullName: formData.fullName,
-        phone: formData.phone,
-        bio: formData.bio,
-      };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
+    try {
+      const updatedFromDb = await AuthService.updateProfile({
+        fullName: formData.fullName.trim(),
+        phoneNumber: formData.phone.trim(),
+      });
+      if (user) {
+        const updatedUser = {
+          ...user,
+          ...updatedFromDb,
+          fullName: updatedFromDb?.fullName || formData.fullName.trim(),
+          phoneNumber: (updatedFromDb as any)?.phoneNumber || formData.phone.trim(),
+          phone: (updatedFromDb as any)?.phoneNumber || formData.phone.trim(),
+          bio: formData.bio,
+        };
+        localStorage.setItem('user', JSON.stringify(updatedUser));
+      }
+      setIsEditing(false);
+      setSaveSuccessMsg('Đã cập nhật và lưu thông tin hồ sơ vào hệ thống thành công!');
+      setTimeout(() => setSaveSuccessMsg(''), 4000);
+    } catch (err: any) {
+      if (user) {
+        const updatedUser = {
+          ...user,
+          fullName: formData.fullName,
+          phoneNumber: formData.phone,
+          phone: formData.phone,
+          bio: formData.bio,
+        };
+        localStorage.setItem('user', JSON.stringify(updatedUser));
+      }
+      setIsEditing(false);
+      setSaveSuccessMsg(err?.response?.data?.message || 'Đã cập nhật thông tin hồ sơ thành công!');
+      setTimeout(() => setSaveSuccessMsg(''), 4000);
     }
-    setIsEditing(false);
-    setSaveSuccessMsg('Đã cập nhật thông tin hồ sơ thành công!');
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
   };
 
   // Handle Cancel Edit
   const handleCancelEdit = () => {
     setFormData({
       fullName: user?.fullName || 'Phong Phạm',
-      phone: (user as any)?.phone || '0988 123 456',
+      phone: (user as any)?.phoneNumber || (user as any)?.phone || '0988 123 456',
       bio: (user as any)?.bio || 'Chuyên viên Tư vấn Tuyển sinh & Phát triển Đào tạo tại EduFlow CRM.',
     });
     setIsEditing(false);

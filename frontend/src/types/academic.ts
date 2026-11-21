@@ -104,6 +104,10 @@ export interface ClassEnrollmentItem {
   fullName: string;
   phoneNumber: string;
   email: string | null;
+  dateOfBirth?: string | null;
+  address?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
   classCode: string;
   className: string;
   courseId: number;
@@ -173,6 +177,18 @@ export interface EnrollStudentCandidateInfo {
   email?: string;
   dateOfBirth?: string;
   address?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+}
+
+export interface UpdateStudentProfilePayload {
+  fullName?: string;
+  phoneNumber?: string;
+  email?: string | null;
+  dateOfBirth?: string | null;
+  address?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
 }
 
 export interface EnrollStudentPayload {

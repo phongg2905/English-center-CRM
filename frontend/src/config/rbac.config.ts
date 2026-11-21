@@ -21,8 +21,8 @@ export const ROUTE_PERMISSIONS: Record<string, UserRole[]> = {
   // Quản lý Lớp học & Khóa học đào tạo
   classes: ['ADMIN', 'SALES', 'ACADEMIC', 'TEACHER'],
 
-  // Báo cáo & Thống kê số liệu (Admin Only)
-  reports: ['ADMIN'],
+  // Báo cáo & Thống kê số liệu (Admin xem toàn bộ; Sales xem Phễu/Leaderboard; Giáo vụ xem Sĩ số/Phễu theo SRS-01)
+  reports: ['ADMIN', 'SALES', 'ACADEMIC'],
 
   // Quản lý Tài khoản Nhân sự & Giảng viên (Admin Only)
   staff: ['ADMIN'],
@@ -72,8 +72,8 @@ export const ACTION_PERMISSIONS = {
   REVENUE_REPORT: ['ADMIN'] as UserRole[],
   // Bảng xếp hạng tư vấn viên & hiệu quả kênh (chứa doanh số) - Giáo vụ không xem
   SALES_PERFORMANCE_REPORT: ['ADMIN', 'SALES'] as UserRole[],
-  // Xuất báo cáo tài chính & doanh thu
-  EXPORT_REPORT: ['ADMIN'] as UserRole[],
+  // Xuất báo cáo CSV (Loại báo cáo được xuất tự động lọc theo vai trò)
+  EXPORT_REPORT: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
 
   // Quản trị Nhân sự
   STAFF_MANAGE: ['ADMIN'] as UserRole[],

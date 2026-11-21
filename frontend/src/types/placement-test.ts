@@ -31,6 +31,7 @@ export interface PlacementTestWithDetails extends PlacementTest {
   leadPhoneNumber: string;
   leadEmail: string | null;
   leadInterest: string;
+  leadPipelineStage?: string;
   assignedSalesId: number | null;
   assignedSalesName: string | null;
   suggestedCourseCode: string | null;

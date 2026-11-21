@@ -31,6 +31,7 @@ interface EnrollStudentWizardModalProps {
   onSuccess: (newEnrollment?: ClassEnrollmentItem) => void;
   initialClassId?: number;
   initialLeadId?: number;
+  initialCourseId?: number;
   onPrintReceipt?: (receipt: PaymentReceipt, enrollment: ClassEnrollmentItem) => void;
 }
 
@@ -50,6 +51,7 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
   onSuccess,
   initialClassId,
   initialLeadId,
+  initialCourseId,
   onPrintReceipt,
 }) => {
   // Stepper state
@@ -59,6 +61,7 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
   const [courses, setCourses] = useState<CourseItem[]>(() => AcademicService.peekCourses() || []);
   const [classes, setClasses] = useState<ClassItem[]>(() => AcademicService.peekClasses() || []);
   const [leads, setLeads] = useState<LeadWithDetails[]>([]);
+  const [enrolledPhonesInTargetClass, setEnrolledPhonesInTargetClass] = useState<Set<string>>(new Set());
 
   // Search & Filter
   const [leadSearchQuery, setLeadSearchQuery] = useState<string>('');
@@ -68,12 +71,14 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
   const [candidateMode, setCandidateMode] = useState<'LEAD' | 'MANUAL'>('LEAD');
   const [selectedLead, setSelectedLead] = useState<LeadWithDetails | null>(null);
 
-  // Manual Candidate Form
+  // Manual Candidate Form & Emergency Contact (FR-CLASS-06)
   const [manualFullName, setManualFullName] = useState<string>('');
   const [manualPhone, setManualPhone] = useState<string>('');
   const [manualEmail, setManualEmail] = useState<string>('');
   const [manualDob, setManualDob] = useState<string>('');
   const [manualAddress, setManualAddress] = useState<string>('');
+  const [emergencyContactName, setEmergencyContactName] = useState<string>('');
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState<string>('');
 
   // Selected Class
   const [selectedClass, setSelectedClass] = useState<ClassItem | null>(null);
@@ -103,11 +108,15 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
     // Reset state
     setCurrentStep(1);
     setSelectedLead(null);
+    setEnrolledPhonesInTargetClass(new Set());
     setManualFullName('');
     setManualPhone('');
     setManualEmail('');
     setManualDob('');
     setManualAddress('');
+    setEmergencyContactName('');
+    setEmergencyContactPhone('');
+    setSelectedCourseFilter(initialCourseId ? String(initialCourseId) : 'ALL');
     setSelectedClass(null);
     setDiscountAmount(0);
     setEnrollmentNotes('');
@@ -121,40 +130,47 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
         const hasCached = Boolean(AcademicService.peekCourses() && AcademicService.peekClasses());
         if (!hasCached) setIsLoadingMeta(true);
 
-        const [cList, clsList, leadsData] = await Promise.all([
+        const [cList, clsList, leadsData, existingClassEnrollments] = await Promise.all([
           AcademicService.getCourses(),
           AcademicService.getClasses(),
-          LeadService.getLeads({ limit: 80 }).catch(() => ({ leads: [] })),
+          LeadService.getLeads({ pipelineStage: 'ENROLLED', limit: 100 }, { forceRefresh: true }).catch(() => ({ leads: [] })),
+          initialClassId
+            ? AcademicService.getClassEnrollments(initialClassId, { forceRefresh: true }).catch(() => [])
+            : Promise.resolve([]),
         ]);
         setCourses(cList);
         setClasses(clsList);
 
-        // Prioritize non-enrolled leads at top
-        const rawLeads: LeadWithDetails[] = leadsData.leads || [];
-        const priorityRank: Record<string, number> = {
-          TEST_SCHEDULED: 1,
-          CONTACTING: 2,
-          NEW: 3,
-          ENROLLED: 4,
-          LOST: 5,
-        };
-        const sortedLeads = [...rawLeads].sort(
-          (a, b) => (priorityRank[a.pipelineStage] || 9) - (priorityRank[b.pipelineStage] || 9)
+        // Ghi nhận các học viên hiện đã ở trong lớp mục tiêu để tránh chọn trùng
+        const activePhones = new Set<string>(
+          (existingClassEnrollments || [])
+            .filter((en) => en.status === 'ENROLLED' && en.phoneNumber)
+            .map((en) => en.phoneNumber)
         );
-        setLeads(sortedLeads);
+        setEnrolledPhonesInTargetClass(activePhones);
+
+        // Chỉ giữ lại học viên có trạng thái Đã nhập học (ENROLLED) đủ điều kiện xếp lớp
+        const rawLeads: LeadWithDetails[] = leadsData.leads || [];
+        const eligibleLeads = rawLeads.filter((l) => l.pipelineStage === 'ENROLLED');
+        setLeads(eligibleLeads);
 
         if (initialLeadId) {
-          const matchedLead = sortedLeads.find((l) => l.id === initialLeadId);
+          const matchedLead = eligibleLeads.find((l) => l.id === initialLeadId);
           if (matchedLead) {
             setCandidateMode('LEAD');
             setSelectedLead(matchedLead);
           } else {
             LeadService.getLeadById(initialLeadId)
               .then((lead) => {
-                if (lead) {
+                if (!lead) return;
+                if (lead.pipelineStage === 'ENROLLED') {
                   setLeads((prev) => [lead, ...prev.filter((p) => p.id !== lead.id)]);
                   setCandidateMode('LEAD');
                   setSelectedLead(lead);
+                } else {
+                  setErrorMsg(
+                    `Hồ sơ "${lead.fullName}" hiện đang ở trạng thái "${STAGE_LABEL_MAP[lead.pipelineStage] || lead.pipelineStage}", chưa đủ điều kiện xếp lớp. Vui lòng chuyển trạng thái sang "Đã nhập học" trước khi thêm vào lớp.`
+                  );
                 }
               })
               .catch(() => {});
@@ -213,7 +229,13 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
     setErrorMsg(null);
     if (candidateMode === 'LEAD') {
       if (!selectedLead) {
-        setErrorMsg('Vui lòng chọn một học viên/khách hàng từ danh sách Lead');
+        setErrorMsg('Vui lòng chọn một học viên ở trạng thái "Đã nhập học" để xếp lớp');
+        return;
+      }
+      if (selectedLead.pipelineStage !== 'ENROLLED') {
+        setErrorMsg(
+          `Học viên "${selectedLead.fullName}" đang ở trạng thái "${STAGE_LABEL_MAP[selectedLead.pipelineStage] || selectedLead.pipelineStage}", chưa đủ điều kiện xếp lớp.`
+        );
         return;
       }
     } else {
@@ -277,6 +299,15 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
 
       if (candidateMode === 'LEAD' && selectedLead) {
         payload.leadId = selectedLead.id;
+        if (emergencyContactName.trim() || emergencyContactPhone.trim()) {
+          payload.candidateInfo = {
+            fullName: selectedLead.fullName,
+            phoneNumber: selectedLead.phoneNumber,
+            email: selectedLead.email || undefined,
+            emergencyContactName: emergencyContactName.trim() || undefined,
+            emergencyContactPhone: emergencyContactPhone.trim() || undefined,
+          };
+        }
       } else {
         payload.candidateInfo = {
           fullName: manualFullName.trim(),
@@ -284,6 +315,8 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
           email: manualEmail.trim() || undefined,
           dateOfBirth: manualDob || undefined,
           address: manualAddress.trim() || undefined,
+          emergencyContactName: emergencyContactName.trim() || undefined,
+          emergencyContactPhone: emergencyContactPhone.trim() || undefined,
         };
       }
 
@@ -504,7 +537,7 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
                     transition: 'all 0.15s ease',
                   }}
                 >
-                  Chọn từ danh sách Lead ({leads.length})
+                  Học viên đã nhập học ({leads.length})
                 </button>
                 <button
                   type="button"
@@ -529,6 +562,27 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
 
               {candidateMode === 'LEAD' ? (
                 <div>
+                  {/* Eligibility rule note */}
+                  <div
+                    style={{
+                      marginBottom: '12px',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      background: '#f0fdf4',
+                      border: '1px solid #bbf7d0',
+                      color: '#166534',
+                      fontSize: '12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <UserCheck size={15} style={{ flexShrink: 0 }} />
+                    <span>
+                      Chỉ hiển thị học viên có trạng thái <strong>Đã nhập học</strong> đủ điều kiện xếp lớp.
+                    </span>
+                  </div>
+
                   {/* Lead Search Input */}
                   <div
                     style={{
@@ -544,7 +598,7 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
                     />
                     <input
                       type="text"
-                      placeholder="Tìm kiếm lead theo tên, SĐT, email..."
+                      placeholder="Tìm kiếm học viên đã nhập học theo tên, SĐT, email..."
                       value={leadSearchQuery}
                       onChange={(e) => setLeadSearchQuery(e.target.value)}
                       className="classes-form-input"
@@ -564,26 +618,36 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
                   >
                     {isLoadingMeta ? (
                       <div style={{ padding: '28px', textAlign: 'center', color: '#64748b' }}>
-                        Đang tải danh sách lead...
+                        Đang tải danh sách học viên đã nhập học...
                       </div>
                     ) : filteredLeads.length === 0 ? (
-                      <div style={{ padding: '28px', textAlign: 'center', color: '#64748b' }}>
-                        Không tìm thấy hồ sơ lead nào phù hợp.
+                      <div style={{ padding: '28px', textAlign: 'center', color: '#64748b', fontSize: '13px', lineHeight: 1.5 }}>
+                        Không tìm thấy học viên nào ở trạng thái <strong>Đã nhập học</strong> phù hợp.
+                        <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
+                          Vui lòng chuyển trạng thái khách hàng sang &quot;Đã nhập học&quot; ở trang Quản lý Lead trước khi thêm vào lớp.
+                        </div>
                       </div>
                     ) : (
                       filteredLeads.map((lead) => {
                         const isSelected = selectedLead?.id === lead.id;
+                        const isAlreadyInTargetClass =
+                          Boolean(initialClassId) && enrolledPhonesInTargetClass.has(lead.phoneNumber);
                         return (
                           <div
                             key={lead.id}
-                            onClick={() => setSelectedLead(lead)}
+                            onClick={() => {
+                              if (!isAlreadyInTargetClass) {
+                                setSelectedLead(lead);
+                              }
+                            }}
                             style={{
                               padding: '12px 16px',
                               borderBottom: '1px solid #f1f5f9',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'space-between',
-                              cursor: 'pointer',
+                              cursor: isAlreadyInTargetClass ? 'not-allowed' : 'pointer',
+                              opacity: isAlreadyInTargetClass ? 0.55 : 1,
                               background: isSelected ? '#f5f3ff' : 'transparent',
                               transition: 'background 0.15s',
                             }}
@@ -643,29 +707,36 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
                             </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <span
-                                style={{
-                                  fontSize: '11.5px',
-                                  fontWeight: 600,
-                                  padding: '3px 8px',
-                                  borderRadius: '6px',
-                                  background:
-                                    lead.pipelineStage === 'ENROLLED'
-                                      ? '#dcfce7'
-                                      : lead.pipelineStage === 'TEST_SCHEDULED'
-                                      ? '#e0e7ff'
-                                      : '#f1f5f9',
-                                  color:
-                                    lead.pipelineStage === 'ENROLLED'
-                                      ? '#166534'
-                                      : lead.pipelineStage === 'TEST_SCHEDULED'
-                                      ? '#4338ca'
-                                      : '#475569',
-                                }}
-                              >
-                                {STAGE_LABEL_MAP[lead.pipelineStage] || lead.pipelineStage}
-                              </span>
-                              {isSelected && <CheckCircle2 size={18} style={{ color: '#4f46e5' }} />}
+                              {isAlreadyInTargetClass ? (
+                                <span
+                                  style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: 600,
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    background: '#f1f5f9',
+                                    color: '#64748b',
+                                  }}
+                                >
+                                  Đã trong lớp này
+                                </span>
+                              ) : (
+                                <span
+                                  style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: 600,
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    background: '#dcfce7',
+                                    color: '#166534',
+                                  }}
+                                >
+                                  {STAGE_LABEL_MAP[lead.pipelineStage] || lead.pipelineStage}
+                                </span>
+                              )}
+                              {isSelected && !isAlreadyInTargetClass && (
+                                <CheckCircle2 size={18} style={{ color: '#4f46e5' }} />
+                              )}
                             </div>
                           </div>
                         );
@@ -737,6 +808,47 @@ export const EnrollStudentWizardModal: React.FC<EnrollStudentWizardModalProps> =
                   </div>
                 </div>
               )}
+
+              {/* Thông tin liên hệ khẩn cấp của Phụ huynh (FR-CLASS-06) */}
+              <div
+                style={{
+                  marginTop: '14px',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                  👨‍👩‍👧 Thông tin liên hệ khẩn cấp của Phụ huynh / Người giám hộ (Tùy chọn - FR-CLASS-06)
+                </div>
+                <div className="classes-form-row">
+                  <div className="classes-form-group">
+                    <label className="classes-form-label" style={{ fontSize: '12px' }}>
+                      Họ tên phụ huynh / Liên hệ khẩn cấp
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="VD: Phụ huynh Nguyễn Văn B"
+                      value={emergencyContactName}
+                      onChange={(e) => setEmergencyContactName(e.target.value)}
+                      className="classes-form-input"
+                    />
+                  </div>
+                  <div className="classes-form-group">
+                    <label className="classes-form-label" style={{ fontSize: '12px' }}>
+                      SĐT khẩn cấp của phụ huynh
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="VD: 0909123456"
+                      value={emergencyContactPhone}
+                      onChange={(e) => setEmergencyContactPhone(e.target.value)}
+                      className="classes-form-input"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

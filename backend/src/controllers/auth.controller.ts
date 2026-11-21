@@ -132,4 +132,21 @@ export class AuthController {
       next(error);
     }
   }
+
+  /**
+   * @route PUT /api/auth/profile
+   * @desc  Cập nhật thông tin hồ sơ cá nhân (Protected)
+   */
+  static async updateProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        return next(new Error('Chưa xác thực danh tính người dùng'));
+      }
+      const updatedUser = await AuthService.updateProfile(userId, req.body);
+      ApiResponse.success(res, updatedUser, 'Cập nhật hồ sơ cá nhân thành công');
+    } catch (error) {
+      next(error);
+    }
+  }
 }

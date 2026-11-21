@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   X,
   Calendar,
@@ -14,6 +15,7 @@ import {
   Trash2,
   UserPlus,
   Award,
+  GraduationCap,
 } from 'lucide-react';
 import { PlacementTestService } from '../../services/placement-test.service';
 import { ScoringModal } from './ScoringModal';
@@ -43,7 +45,9 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
   onAddCandidateToShift,
 }) => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const canScore = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_SCORE);
+  const canEnroll = hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_STUDENT);
   const canCancelShift = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_CANCEL_SHIFT);
 
   const [updatingId, setUpdatingId] = useState<number | null>(null);
@@ -464,6 +468,30 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
                               >
                                 <Award size={12} /> {canScore ? 'Xem / Sửa' : 'Xem / In phiếu'}
                               </button>
+                              {canEnroll && item.leadPipelineStage === 'ENROLLED' && (
+                                <button
+                                  type="button"
+                                  className="pt-btn-touch"
+                                  style={{
+                                    padding: '3px 8px',
+                                    fontSize: '11px',
+                                    background: '#ecfdf5',
+                                    color: '#047857',
+                                    border: '1px solid #a7f3d0',
+                                    borderRadius: '6px',
+                                    fontWeight: 700,
+                                  }}
+                                  onClick={() => {
+                                    onClose();
+                                    navigate(
+                                      `/students?enrollLeadId=${item.leadId}${item.suggestedCourseId ? `&courseId=${item.suggestedCourseId}` : ''}`
+                                    );
+                                  }}
+                                  title="Xếp lớp cho học viên đã nhập học này"
+                                >
+                                  <GraduationCap size={12} /> Xếp lớp
+                                </button>
+                              )}
                             </div>
                           ) : canScore ? (
                             <button

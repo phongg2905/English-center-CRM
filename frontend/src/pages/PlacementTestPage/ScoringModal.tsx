@@ -136,11 +136,18 @@ export const ScoringModal: React.FC<ScoringModalProps> = ({
 
   if (!isOpen || !test) return null;
 
-  // Xử lý Lưu Điểm 4 Kỹ Năng
+  // Xử lý Lưu Điểm 4 Kỹ Năng (tuân thủ BR-05: thí sinh phải ở trạng thái PRESENT)
   const handleSaveScore = async () => {
     try {
       setIsSubmitting(true);
       setStatusMsg(null);
+
+      if (test.attendanceStatus === 'ABSENT' || test.attendanceStatus === 'CANCELLED') {
+        await PlacementTestService.updateAttendance(test.id, {
+          attendanceStatus: 'PRESENT',
+          notes: 'Tự động xác nhận Có mặt (PRESENT) khi chấm điểm theo quy tắc BR-05',
+        });
+      }
 
       await PlacementTestService.recordScore(test.id, {
         listeningScore: listening,
@@ -267,6 +274,29 @@ export const ScoringModal: React.FC<ScoringModalProps> = ({
               </button>
             </div>
           </div>
+
+          {test.attendanceStatus !== 'PRESENT' && canScore && (
+            <div
+              style={{
+                margin: '12px 24px 0 24px',
+                padding: '10px 14px',
+                borderRadius: '10px',
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                fontSize: '12.5px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 600,
+              }}
+            >
+              <AlertCircle size={15} color="#d97706" />
+              <span>
+                Quy tắc BR-05: Thí sinh hiện đang ở trạng thái <strong>{test.attendanceStatus}</strong>. Khi bấm &ldquo;Lưu Điểm Khảo Thí&rdquo;, hệ thống sẽ tự động xác nhận điểm danh <strong>Có mặt (PRESENT)</strong>.
+              </span>
+            </div>
+          )}
 
           {statusMsg && (
             <div

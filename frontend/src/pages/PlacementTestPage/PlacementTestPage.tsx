@@ -58,17 +58,32 @@ export const PlacementTestPage: React.FC = () => {
     lockShift?: boolean;
   }>({});
 
-  // Auto-open QuickBookModal when navigated from LeadsPage with ?bookLeadId=123
+  // Auto-open QuickBookModal when navigated from LeadsPage with ?bookLeadId=123 or apply ?search=...
   useEffect(() => {
     const bookLeadIdParam = searchParams.get('bookLeadId');
+    const searchParam = searchParams.get('search');
+    let mutated = false;
+    const nextParams = new URLSearchParams(searchParams);
+
     if (bookLeadIdParam) {
       const parsedId = Number(bookLeadIdParam);
       if (!Number.isNaN(parsedId) && parsedId > 0) {
         setBookingPreselect({ leadId: parsedId });
         setIsBookingOpen(true);
       }
-      const nextParams = new URLSearchParams(searchParams);
       nextParams.delete('bookLeadId');
+      mutated = true;
+    }
+
+    if (searchParam !== null && searchParam.trim()) {
+      setSearchQuery(searchParam.trim());
+      setQuickDateFilter('all');
+      setViewMode('table');
+      nextParams.delete('search');
+      mutated = true;
+    }
+
+    if (mutated) {
       setSearchParams(nextParams, { replace: true });
     }
   }, [searchParams, setSearchParams]);

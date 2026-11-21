@@ -51,6 +51,10 @@ function mapRowToEnrollmentWithDetails(row: any): EnrollmentWithDetails {
     fullName: row.full_name || '',
     phoneNumber: row.phone_number || '',
     email: row.email || null,
+    dateOfBirth: row.date_of_birth ? String(row.date_of_birth).split('T')[0] : null,
+    address: row.address || null,
+    emergencyContactName: row.emergency_contact_name || null,
+    emergencyContactPhone: row.emergency_contact_phone || null,
     classCode: row.class_code || '',
     className: row.class_name || '',
     courseId: Number(row.course_id || 0),
@@ -149,12 +153,14 @@ export class EnrollmentRepository {
     email?: string | null;
     dateOfBirth?: string | null;
     address?: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactPhone?: string | null;
   }): Promise<Student> {
     const sql = `
       INSERT INTO students (
-        student_code, lead_id, full_name, phone_number, email, date_of_birth, address
+        student_code, lead_id, full_name, phone_number, email, date_of_birth, address, emergency_contact_name, emergency_contact_phone
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING *
     `;
     const params = [
@@ -165,8 +171,73 @@ export class EnrollmentRepository {
       dto.email?.trim() || null,
       dto.dateOfBirth || null,
       dto.address?.trim() || null,
+      dto.emergencyContactName?.trim() || null,
+      dto.emergencyContactPhone?.trim() || null,
     ];
     const res = await query(sql, params);
+    return mapRowToStudent(res.rows[0]);
+  }
+
+  static async updateStudent(
+    studentId: number,
+    dto: {
+      fullName?: string;
+      phoneNumber?: string;
+      email?: string | null;
+      dateOfBirth?: string | null;
+      address?: string | null;
+      emergencyContactName?: string | null;
+      emergencyContactPhone?: string | null;
+    }
+  ): Promise<Student | null> {
+    const updates: string[] = [];
+    const params: any[] = [];
+    let pIdx = 1;
+
+    if (dto.fullName !== undefined && dto.fullName.trim()) {
+      updates.push(`full_name = $${pIdx++}`);
+      params.push(dto.fullName.trim());
+    }
+    if (dto.phoneNumber !== undefined && dto.phoneNumber.trim()) {
+      updates.push(`phone_number = $${pIdx++}`);
+      params.push(dto.phoneNumber.trim());
+    }
+    if (dto.email !== undefined) {
+      updates.push(`email = $${pIdx++}`);
+      params.push(dto.email?.trim() || null);
+    }
+    if (dto.dateOfBirth !== undefined) {
+      updates.push(`date_of_birth = $${pIdx++}`);
+      params.push(dto.dateOfBirth || null);
+    }
+    if (dto.address !== undefined) {
+      updates.push(`address = $${pIdx++}`);
+      params.push(dto.address?.trim() || null);
+    }
+    if (dto.emergencyContactName !== undefined) {
+      updates.push(`emergency_contact_name = $${pIdx++}`);
+      params.push(dto.emergencyContactName?.trim() || null);
+    }
+    if (dto.emergencyContactPhone !== undefined) {
+      updates.push(`emergency_contact_phone = $${pIdx++}`);
+      params.push(dto.emergencyContactPhone?.trim() || null);
+    }
+
+    if (updates.length === 0) {
+      return this.findStudentById(studentId);
+    }
+
+    updates.push(`updated_at = CURRENT_TIMESTAMP`);
+    params.push(studentId);
+
+    const sql = `
+      UPDATE students
+      SET ${updates.join(', ')}
+      WHERE id = $${pIdx}
+      RETURNING *
+    `;
+    const res = await query(sql, params);
+    if (res.rows.length === 0) return null;
     return mapRowToStudent(res.rows[0]);
   }
 
@@ -231,6 +302,7 @@ export class EnrollmentRepository {
     const sql = `
       SELECT e.*,
              s.student_code, s.full_name, s.phone_number, s.email,
+             s.date_of_birth, s.address, s.emergency_contact_name, s.emergency_contact_phone,
              c.class_code, c.class_name, c.course_id,
              co.course_code, co.course_name,
              u.full_name AS consultant_name,
@@ -257,6 +329,7 @@ export class EnrollmentRepository {
     let sql = `
       SELECT e.*,
              s.student_code, s.full_name, s.phone_number, s.email,
+             s.date_of_birth, s.address, s.emergency_contact_name, s.emergency_contact_phone,
              c.class_code, c.class_name, c.course_id,
              co.course_code, co.course_name,
              u.full_name AS consultant_name,

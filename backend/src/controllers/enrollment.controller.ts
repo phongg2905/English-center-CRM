@@ -138,4 +138,18 @@ export class EnrollmentController {
       next(error);
     }
   }
+
+  /**
+   * @route PUT /api/enrollments/student/:studentId
+   * @desc  Cập nhật thông tin hồ sơ học viên & liên hệ khẩn cấp phụ huynh (FR-CLASS-06)
+   */
+  static async updateStudentProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const studentId = parseInt(req.params.studentId, 10);
+      const updated = await EnrollmentService.updateStudentProfile(studentId, req.body);
+      ApiResponse.success(res, updated, 'Cập nhật hồ sơ học viên thành công');
+    } catch (error) {
+      next(error);
+    }
+  }
 }

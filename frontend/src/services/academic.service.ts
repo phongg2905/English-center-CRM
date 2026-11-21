@@ -15,6 +15,7 @@ import type {
   EnrollStudentPayload,
   EnrollmentFilterQuery,
   EnrollmentStatus,
+  UpdateStudentProfilePayload,
 } from '../types/academic';
 
 export type {
@@ -32,6 +33,7 @@ export type {
   EnrollStudentPayload,
   EnrollmentFilterQuery,
   EnrollmentStatus,
+  UpdateStudentProfilePayload,
 };
 
 export class AcademicService {
@@ -310,6 +312,18 @@ export class AcademicService {
       notes,
     });
     dataCache.invalidateMany(['enrollments', 'classes', 'analytics', 'audit-logs']);
+    return res.data?.data;
+  }
+
+  /**
+   * Cập nhật hồ sơ học viên & thông tin liên hệ khẩn cấp phụ huynh (FR-CLASS-06)
+   */
+  static async updateStudentProfile(
+    studentId: number,
+    payload: UpdateStudentProfilePayload
+  ): Promise<any> {
+    const res = await apiClient.put<any>(`/enrollments/student/${studentId}`, payload);
+    dataCache.invalidateMany(['enrollments', 'classes', 'audit-logs']);
     return res.data?.data;
   }
 

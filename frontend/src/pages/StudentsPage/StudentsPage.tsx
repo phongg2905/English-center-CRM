@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
   GraduationCap,
@@ -15,6 +16,8 @@ import {
   AlertCircle,
   Printer,
   CheckCircle2,
+  User,
+  Save,
 } from 'lucide-react';
 import { AcademicService } from '../../services/academic.service';
 import type {
@@ -52,7 +55,7 @@ export const StudentsPage: React.FC = () => {
   const canTransfer = hasRequiredRole(user?.role, ACTION_PERMISSIONS.CLASS_TRANSFER);
   const canViewTuition = hasRequiredRole(user?.role, ACTION_PERMISSIONS.VIEW_TUITION);
   const canEditStatus = hasRequiredRole(user?.role, ACTION_PERMISSIONS.CLASS_EDIT);
-  const hasAnyRowAction = canRecordPayment || canTransfer;
+  const hasAnyRowAction = true;
 
   // Khởi tạo trực tiếp từ Smart Cache nếu đã có dữ liệu
   const initialCachedEnrollments = AcademicService.peekEnrollments();
@@ -87,26 +90,98 @@ export const StudentsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [isEnrollWizardOpen, setIsEnrollWizardOpen] = useState<boolean>(false);
   const [preselectedLeadId, setPreselectedLeadId] = useState<number | undefined>(undefined);
+  const [preselectedCourseId, setPreselectedCourseId] = useState<number | undefined>(undefined);
   const [selectedEnrollmentForPayment, setSelectedEnrollmentForPayment] =
     useState<ClassEnrollmentItem | null>(null);
   const [selectedEnrollmentForTransfer, setSelectedEnrollmentForTransfer] =
     useState<ClassEnrollmentItem | null>(null);
+  const [selectedEnrollmentForProfile, setSelectedEnrollmentForProfile] =
+    useState<ClassEnrollmentItem | null>(null);
+  const [profileForm, setProfileForm] = useState({
+    fullName: '',
+    phoneNumber: '',
+    email: '',
+    dateOfBirth: '',
+    address: '',
+    emergencyContactName: '',
+    emergencyContactPhone: '',
+  });
+  const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
   const [receiptForPrint, setReceiptForPrint] = useState<PaymentReceipt | null>(null);
   const [enrollmentForPrint, setEnrollmentForPrint] = useState<ClassEnrollmentItem | null>(null);
 
   useEffect(() => {
     const enrollLeadIdParam = searchParams.get('enrollLeadId');
+    const courseIdParam = searchParams.get('courseId');
+    const searchParam = searchParams.get('search');
+    let mutated = false;
+    const nextParams = new URLSearchParams(searchParams);
+
+    if (searchParam !== null && searchParam.trim()) {
+      setSearchQuery(searchParam.trim());
+      nextParams.delete('search');
+      mutated = true;
+    }
+
     if (enrollLeadIdParam) {
       const parsedId = Number(enrollLeadIdParam);
       if (!Number.isNaN(parsedId) && parsedId > 0) {
         setPreselectedLeadId(parsedId);
+        if (courseIdParam && !Number.isNaN(Number(courseIdParam))) {
+          setPreselectedCourseId(Number(courseIdParam));
+        }
         setIsEnrollWizardOpen(true);
       }
-      const nextParams = new URLSearchParams(searchParams);
       nextParams.delete('enrollLeadId');
+      nextParams.delete('courseId');
+      mutated = true;
+    }
+
+    if (mutated) {
       setSearchParams(nextParams, { replace: true });
     }
   }, [searchParams, setSearchParams]);
+
+  const handleOpenProfileModal = (en: ClassEnrollmentItem) => {
+    setSelectedEnrollmentForProfile(en);
+    setProfileForm({
+      fullName: en.fullName || '',
+      phoneNumber: en.phoneNumber || '',
+      email: en.email || '',
+      dateOfBirth: en.dateOfBirth || '',
+      address: en.address || '',
+      emergencyContactName: en.emergencyContactName || '',
+      emergencyContactPhone: en.emergencyContactPhone || '',
+    });
+  };
+
+  const handleSaveStudentProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEnrollmentForProfile) return;
+    try {
+      setIsSavingProfile(true);
+      setError(null);
+      await AcademicService.updateStudentProfile(selectedEnrollmentForProfile.studentId, {
+        fullName: profileForm.fullName.trim(),
+        phoneNumber: profileForm.phoneNumber.trim(),
+        email: profileForm.email.trim() || null,
+        dateOfBirth: profileForm.dateOfBirth || null,
+        address: profileForm.address.trim() || null,
+        emergencyContactName: profileForm.emergencyContactName.trim() || null,
+        emergencyContactPhone: profileForm.emergencyContactPhone.trim() || null,
+      });
+      await loadData(true, true);
+      setStatusFeedback(`Đã cập nhật hồ sơ & thông tin phụ huynh cho học viên "${profileForm.fullName}"`);
+      setTimeout(() => setStatusFeedback(null), 3500);
+      setSelectedEnrollmentForProfile(null);
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.message || err.message || 'Không thể cập nhật thông tin hồ sơ học viên.'
+      );
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
@@ -735,7 +810,7 @@ export const StudentsPage: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Số Điện Thoại */}
+                      {/* Số Điện Thoại & Phụ huynh khẩn cấp */}
                       <td>
                         <div
                           style={{
@@ -750,6 +825,20 @@ export const StudentsPage: React.FC = () => {
                           <Phone size={13} style={{ color: '#4f46e5' }} />
                           <span>{en.phoneNumber}</span>
                         </div>
+                        {(en.emergencyContactPhone || en.emergencyContactName) && (
+                          <div
+                            style={{
+                              fontSize: '11px',
+                              color: '#047857',
+                              fontWeight: 600,
+                              marginTop: '2px',
+                            }}
+                            title="Liên hệ khẩn cấp của Phụ huynh (FR-CLASS-06)"
+                          >
+                            PH: {en.emergencyContactName ? `${en.emergencyContactName} ` : ''}
+                            {en.emergencyContactPhone ? `(${en.emergencyContactPhone})` : ''}
+                          </div>
+                        )}
                       </td>
 
                       {/* Lớp Học */}
@@ -896,6 +985,20 @@ export const StudentsPage: React.FC = () => {
                       {hasAnyRowAction && (
                         <td style={{ textAlign: 'right' }}>
                           <div className="table-actions-group">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfileModal(en)}
+                              className="table-action-icon-btn"
+                              style={{
+                                background: '#eff6ff',
+                                color: '#2563eb',
+                                border: '1px solid #bfdbfe',
+                              }}
+                              title="Hồ sơ học viên & Liên hệ khẩn cấp Phụ huynh (FR-CLASS-06)"
+                            >
+                              <User size={13} />
+                            </button>
+
                             {canRecordPayment && (
                               <button
                                 type="button"
@@ -964,9 +1067,11 @@ export const StudentsPage: React.FC = () => {
       <EnrollStudentWizardModal
         isOpen={isEnrollWizardOpen}
         initialLeadId={preselectedLeadId}
+        initialCourseId={preselectedCourseId}
         onClose={() => {
           setIsEnrollWizardOpen(false);
           setPreselectedLeadId(undefined);
+          setPreselectedCourseId(undefined);
         }}
         onSuccess={() => loadData(true, true)}
         onPrintReceipt={(receipt, en) => {
@@ -974,6 +1079,210 @@ export const StudentsPage: React.FC = () => {
           setEnrollmentForPrint(en);
         }}
       />
+
+      {/* Modal Xem & Cập nhật Hồ sơ Học viên + Liên hệ Phụ huynh (FR-CLASS-06) */}
+      {selectedEnrollmentForProfile &&
+        createPortal(
+          <div
+            onClick={() => setSelectedEnrollmentForProfile(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.45)',
+              backdropFilter: 'blur(4px)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '560px',
+                background: '#ffffff',
+                borderRadius: '18px',
+                border: '1px solid #e2e8f0',
+                boxShadow: '0 24px 48px rgba(15, 23, 42, 0.18)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  padding: '16px 22px',
+                  background: 'linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%)',
+                  borderBottom: '1px solid #e2e8f0',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                    Hồ Sơ Học Viên & Liên Hệ Phụ Huynh
+                  </h3>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>
+                    Mã học viên: <strong>{selectedEnrollmentForProfile.studentCode}</strong> • Lớp:{' '}
+                    <strong>{selectedEnrollmentForProfile.classCode}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedEnrollmentForProfile(null)}
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: '#e2e8f0',
+                    color: '#475569',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveStudentProfile} style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                      Họ và tên học viên *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      disabled={!canEnroll}
+                      value={profileForm.fullName}
+                      onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                      Số điện thoại *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      disabled={!canEnroll}
+                      value={profileForm.phoneNumber}
+                      onChange={(e) => setProfileForm({ ...profileForm, phoneNumber: e.target.value })}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                      Email học viên
+                    </label>
+                    <input
+                      type="email"
+                      disabled={!canEnroll}
+                      value={profileForm.email}
+                      onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                      placeholder="student@gmail.com"
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                      Ngày sinh
+                    </label>
+                    <input
+                      type="date"
+                      disabled={!canEnroll}
+                      value={profileForm.dateOfBirth}
+                      onChange={(e) => setProfileForm({ ...profileForm, dateOfBirth: e.target.value })}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '4px' }}>
+                    Địa chỉ liên hệ
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!canEnroll}
+                    value={profileForm.address}
+                    onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
+                    placeholder="Nhập địa chỉ thường trú..."
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    background: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                  }}
+                >
+                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#166534', marginBottom: '8px' }}>
+                    👨‍👩‍👧 Thông tin Liên hệ Khẩn cấp của Phụ huynh / Người giám hộ (FR-CLASS-06)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ fontSize: '11.5px', fontWeight: 600, color: '#15803d', display: 'block', marginBottom: '4px' }}>
+                        Họ tên phụ huynh / Người giám hộ
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!canEnroll}
+                        value={profileForm.emergencyContactName}
+                        onChange={(e) => setProfileForm({ ...profileForm, emergencyContactName: e.target.value })}
+                        placeholder="VD: Phụ huynh Nguyễn Văn B"
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #86efac', fontSize: '13px', background: '#fff', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '11.5px', fontWeight: 600, color: '#15803d', display: 'block', marginBottom: '4px' }}>
+                        SĐT liên hệ khẩn cấp
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!canEnroll}
+                        value={profileForm.emergencyContactPhone}
+                        onChange={(e) => setProfileForm({ ...profileForm, emergencyContactPhone: e.target.value })}
+                        placeholder="VD: 0909123456"
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #86efac', fontSize: '13px', background: '#fff', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
+                  <Button type="button" variant="glass" size="sm" onClick={() => setSelectedEnrollmentForProfile(null)}>
+                    Đóng
+                  </Button>
+                  {canEnroll && (
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      disabled={isSavingProfile}
+                      iconLeft={<Save size={14} />}
+                      style={{ background: '#2563eb' }}
+                    >
+                      {isSavingProfile ? 'Đang lưu...' : 'Lưu Hồ Sơ Học Viên'}
+                    </Button>
+                  )}
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <RecordPaymentModal
         isOpen={!!selectedEnrollmentForPayment}

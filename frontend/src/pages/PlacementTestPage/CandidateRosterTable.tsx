@@ -429,7 +429,7 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
                           >
                             <Award size={12} /> {canScore ? 'Xem / Sửa' : 'Xem / In phiếu'}
                           </button>
-                          {canEnroll && (
+                          {canEnroll && item.leadPipelineStage === 'ENROLLED' && (
                             <button
                               type="button"
                               className="pt-btn-touch"
@@ -442,8 +442,12 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
                                 borderRadius: '6px',
                                 fontWeight: 700,
                               }}
-                              onClick={() => navigate(`/students?enrollLeadId=${item.leadId}`)}
-                              title="Chốt Ghi danh & Xếp lớp cho thí sinh này"
+                              onClick={() =>
+                                navigate(
+                                  `/students?enrollLeadId=${item.leadId}${item.suggestedCourseId ? `&courseId=${item.suggestedCourseId}` : ''}`
+                                )
+                              }
+                              title="Xếp lớp cho học viên đã nhập học này"
                             >
                               <GraduationCap size={12} /> Xếp lớp
                             </button>

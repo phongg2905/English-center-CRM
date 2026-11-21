@@ -9,6 +9,7 @@ import {
   PaymentReceipt,
   TransferClassDto,
   Student,
+  UpdateStudentProfileDto,
 } from '../types/academic.types.js';
 import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
@@ -50,20 +51,42 @@ export class EnrollmentService {
           throw AppError.notFound(`Không tìm thấy học viên với ID = ${dto.studentId}`);
         }
       } else if (dto.leadId) {
+        // Kiểm tra điều kiện xếp lớp: Lead phải tồn tại và đang ở trạng thái ENROLLED (Đã nhập học)
+        const lead = await LeadRepository.findById(dto.leadId);
+        if (!lead) {
+          throw AppError.notFound(`Không tìm thấy khách hàng tiềm năng (Lead) với ID = ${dto.leadId}`);
+        }
+
+        if (lead.pipelineStage !== 'ENROLLED') {
+          const stageLabels: Record<string, string> = {
+            NEW: 'Lead mới',
+            CONTACTING: 'Đang tư vấn',
+            TEST_SCHEDULED: 'Đã hẹn test',
+            ENROLLED: 'Đã nhập học',
+            LOST: 'Ngưng theo dõi',
+          };
+          const stageLabel = stageLabels[lead.pipelineStage] || lead.pipelineStage;
+          throw AppError.badRequest(
+            `Khách hàng "${lead.fullName}" hiện đang ở trạng thái "${stageLabel}", chưa đủ điều kiện xếp lớp. Chỉ những học viên có trạng thái "Đã nhập học" mới được thêm vào lớp học.`
+          );
+        }
+
         // Tìm xem Lead này đã được chuyển thành Student trước đó chưa
         student = await EnrollmentRepository.findStudentByLeadId(dto.leadId);
 
         if (!student) {
-          // Lấy thông tin Lead
-          const lead = await LeadRepository.findById(dto.leadId);
-          if (!lead) {
-            throw AppError.notFound(`Không tìm thấy khách hàng tiềm năng (Lead) với ID = ${dto.leadId}`);
-          }
-
           // Kiểm tra xem số điện thoại của Lead đã trùng với học viên nào chưa
           const existingStudent = await EnrollmentRepository.findStudentByPhone(lead.phoneNumber);
           if (existingStudent) {
             student = existingStudent;
+            if (dto.candidateInfo) {
+              student = (await EnrollmentRepository.updateStudent(existingStudent.id, {
+                dateOfBirth: dto.candidateInfo.dateOfBirth ?? existingStudent.dateOfBirth,
+                address: dto.candidateInfo.address ?? existingStudent.address,
+                emergencyContactName: dto.candidateInfo.emergencyContactName ?? existingStudent.emergencyContactName,
+                emergencyContactPhone: dto.candidateInfo.emergencyContactPhone ?? existingStudent.emergencyContactPhone,
+              })) || existingStudent;
+            }
           } else {
             // Sinh mã học viên duy nhất dạng STU-YYYYMM-XXXX
             const studentCode = await EnrollmentRepository.generateNextStudentCode();
@@ -75,23 +98,37 @@ export class EnrollmentService {
               email: dto.candidateInfo?.email || lead.email,
               dateOfBirth: dto.candidateInfo?.dateOfBirth,
               address: dto.candidateInfo?.address,
+              emergencyContactName: dto.candidateInfo?.emergencyContactName,
+              emergencyContactPhone: dto.candidateInfo?.emergencyContactPhone,
             });
             logger.info(`Đã tạo hồ sơ học viên mới: ${studentCode} cho Lead #${dto.leadId}`);
           }
 
-          // Chuyển trạng thái Lead sang ENROLLED
+          // Đảm bảo trạng thái Lead đồng bộ là ENROLLED
           await EnrollmentRepository.updateLeadToEnrolled(dto.leadId);
+        } else if (dto.candidateInfo) {
+          student = await EnrollmentRepository.updateStudent(student.id, {
+            dateOfBirth: dto.candidateInfo.dateOfBirth ?? student.dateOfBirth,
+            address: dto.candidateInfo.address ?? student.address,
+            emergencyContactName: dto.candidateInfo.emergencyContactName ?? student.emergencyContactName,
+            emergencyContactPhone: dto.candidateInfo.emergencyContactPhone ?? student.emergencyContactPhone,
+          }) || student;
         }
       } else if (dto.candidateInfo) {
         // Trường hợp thí sinh tự do / vãng lai chưa có trong Lead
-        const { fullName, phoneNumber, email, dateOfBirth, address } = dto.candidateInfo;
+        const { fullName, phoneNumber, email, dateOfBirth, address, emergencyContactName, emergencyContactPhone } = dto.candidateInfo;
         if (!fullName || !phoneNumber) {
           throw AppError.badRequest('Họ tên và Số điện thoại học viên là bắt buộc');
         }
 
         const existingStudent = await EnrollmentRepository.findStudentByPhone(phoneNumber);
         if (existingStudent) {
-          student = existingStudent;
+          student = await EnrollmentRepository.updateStudent(existingStudent.id, {
+            dateOfBirth: dateOfBirth ?? existingStudent.dateOfBirth,
+            address: address ?? existingStudent.address,
+            emergencyContactName: emergencyContactName ?? existingStudent.emergencyContactName,
+            emergencyContactPhone: emergencyContactPhone ?? existingStudent.emergencyContactPhone,
+          }) || existingStudent;
         } else {
           const studentCode = await EnrollmentRepository.generateNextStudentCode();
           student = await EnrollmentRepository.createStudent({
@@ -101,6 +138,8 @@ export class EnrollmentService {
             email,
             dateOfBirth,
             address,
+            emergencyContactName,
+            emergencyContactPhone,
           });
           logger.info(`Đã tạo hồ sơ học viên vãng lai: ${studentCode} (${fullName})`);
         }
@@ -388,5 +427,37 @@ export class EnrollmentService {
 
       return updated;
     });
+  }
+
+  /**
+   * Cập nhật hồ sơ cá nhân học viên & thông tin liên hệ khẩn cấp của phụ huynh (FR-CLASS-06)
+   */
+  static async updateStudentProfile(
+    studentId: number,
+    dto: UpdateStudentProfileDto
+  ): Promise<Student> {
+    const existing = await EnrollmentRepository.findStudentById(studentId);
+    if (!existing) {
+      throw AppError.notFound(`Không tìm thấy học viên với ID = ${studentId}`);
+    }
+
+    if (dto.phoneNumber && dto.phoneNumber.trim() !== existing.phoneNumber) {
+      const cleanPhone = dto.phoneNumber.trim();
+      if (!/^0\d{9}$/.test(cleanPhone)) {
+        throw AppError.badRequest('Số điện thoại học viên phải gồm 10 chữ số và bắt đầu bằng số 0');
+      }
+      const conflict = await EnrollmentRepository.findStudentByPhone(cleanPhone);
+      if (conflict && conflict.id !== studentId) {
+        throw AppError.conflict(`Số điện thoại ${cleanPhone} đã được sử dụng bởi học viên ${conflict.fullName} (${conflict.studentCode})`);
+      }
+    }
+
+    const updated = await EnrollmentRepository.updateStudent(studentId, dto);
+    if (!updated) {
+      throw AppError.internal('Không thể cập nhật thông tin hồ sơ học viên');
+    }
+
+    logger.info(`✅ Đã cập nhật hồ sơ học viên ${updated.studentCode} (${updated.fullName})`);
+    return updated;
   }
 }

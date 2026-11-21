@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, KanbanSkeleton, PaginationBar } from '../../components/ui';
 import {
   Phone,
@@ -35,8 +35,11 @@ import {
   List,
   Award,
   UserCheck,
+  Printer,
+  Trash2,
 } from 'lucide-react';
 import { CreateLeadModal } from './CreateLeadModal';
+import { ScorecardPrintModal } from '../PlacementTestPage/ScorecardPrintModal';
 import { LeadService } from '../../services/lead.service';
 import { StaffService } from '../../services/staff.service';
 import { PlacementTestService } from '../../services/placement-test.service';
@@ -164,9 +167,11 @@ export function formatLeadPhoneForUser(
 
 export const LeadsPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const canCreateLead = hasRequiredRole(user?.role, ACTION_PERMISSIONS.LEAD_CREATE);
   const canEditLead = hasRequiredRole(user?.role, ACTION_PERMISSIONS.LEAD_EDIT);
+  const canDeleteLead = hasRequiredRole(user?.role, ACTION_PERMISSIONS.LEAD_DELETE);
   const canEnrollStudent = hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_STUDENT);
 
   // Data states
@@ -218,6 +223,8 @@ export const LeadsPage: React.FC = () => {
   const [activeDrawerTab, setActiveDrawerTab] = useState<'OVERVIEW' | 'TIMELINE' | 'TESTS'>('OVERVIEW');
   const [timelineLogs, setTimelineLogs] = useState<InteractionLog[]>([]);
   const [leadPlacementTests, setLeadPlacementTests] = useState<PlacementTestWithDetails[]>([]);
+  const [printScorecardTest, setPrintScorecardTest] = useState<PlacementTestWithDetails | null>(null);
+  const [isDeletingLead, setIsDeletingLead] = useState<boolean>(false);
   const [isTimelineLoading, setIsTimelineLoading] = useState<boolean>(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
@@ -324,6 +331,59 @@ export const LeadsPage: React.FC = () => {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Deep-link support for ?search=... and ?leadId=... from Global Search or Dashboard
+  useEffect(() => {
+    const qParam = searchParams.get('search');
+    const leadIdParam = searchParams.get('leadId');
+    let mutated = false;
+    const nextParams = new URLSearchParams(searchParams);
+
+    if (qParam !== null && qParam.trim()) {
+      setSearchQuery(qParam.trim());
+      nextParams.delete('search');
+      mutated = true;
+    }
+
+    if (leadIdParam) {
+      const parsedId = Number(leadIdParam);
+      if (!Number.isNaN(parsedId) && parsedId > 0) {
+        LeadService.getLeadById(parsedId)
+          .then((lead) => {
+            if (lead) handleSelectLead(lead);
+          })
+          .catch(() => {});
+      }
+      nextParams.delete('leadId');
+      mutated = true;
+    }
+
+    if (mutated) {
+      setSearchParams(nextParams, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, setSearchParams]);
+
+  // Delete Lead (Admin Only - ACTION_PERMISSIONS.LEAD_DELETE)
+  const handleDeleteLead = async () => {
+    if (!selectedLead || !canDeleteLead) return;
+    const confirmed = window.confirm(
+      `CẢNH BÁO QUẢN TRỊ: Bạn có chắc chắn muốn xóa vĩnh viễn hồ sơ Lead "${selectedLead.fullName}" (${selectedLead.phoneNumber}) không?\n\nToàn bộ lịch sử tương tác liên quan sẽ bị xóa khỏi hệ thống.`
+    );
+    if (!confirmed) return;
+
+    setIsDeletingLead(true);
+    setSaveLeadError(null);
+    try {
+      await LeadService.deleteLead(selectedLead.id);
+      setSelectedLead(null);
+      await loadData(true);
+    } catch (err: any) {
+      setSaveLeadError(err?.response?.data?.message || err.message || 'Không thể xóa hồ sơ Lead này');
+    } finally {
+      setIsDeletingLead(false);
+    }
+  };
 
   // Fetch timeline & placement tests when a lead is selected in window
   const handleSelectLead = async (lead: LeadWithDetails) => {
@@ -1425,7 +1485,7 @@ export const LeadsPage: React.FC = () => {
                             >
                               Hẹn Test
                             </button>
-                            {canEnrollStudent && (
+                            {canEnrollStudent && lead.pipelineStage === 'ENROLLED' && (
                               <button
                                 type="button"
                                 onClick={() => navigate(`/students?enrollLeadId=${lead.id}`)}
@@ -1439,9 +1499,9 @@ export const LeadsPage: React.FC = () => {
                                   color: '#047857',
                                   cursor: 'pointer',
                                 }}
-                                title="Ghi danh & Xếp lớp cho khách hàng này"
+                                title="Xếp lớp cho học viên đã nhập học này"
                               >
-                                Ghi danh
+                                Xếp lớp
                               </button>
                             )}
                           </div>
@@ -1577,7 +1637,7 @@ export const LeadsPage: React.FC = () => {
                     <Calendar size={15} />
                     <span>Đặt Lịch Thi</span>
                   </button>
-                  {canEnrollStudent && (
+                  {canEnrollStudent && selectedLead.pipelineStage === 'ENROLLED' && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1589,7 +1649,7 @@ export const LeadsPage: React.FC = () => {
                       style={{ color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
                     >
                       <UserCheck size={15} />
-                      <span>Ghi Danh</span>
+                      <span>Xếp Lớp</span>
                     </button>
                   )}
                 </div>
@@ -2241,6 +2301,59 @@ export const LeadsPage: React.FC = () => {
                                     </div>
                                   )}
                                 </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPrintScorecardTest(pt)}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '5px',
+                                      padding: '6px 10px',
+                                      borderRadius: '8px',
+                                      border: '1px solid #cbd5e1',
+                                      background: '#f8fafc',
+                                      color: '#334155',
+                                      fontSize: '11.5px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                    }}
+                                    title="Xem và In Phiếu Báo Điểm Placement Test (PDF)"
+                                  >
+                                    <Printer size={13} color="#2563eb" />
+                                    <span>Phiếu Điểm PDF</span>
+                                  </button>
+                                  {canEnrollStudent && selectedLead.pipelineStage === 'ENROLLED' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const targetId = selectedLead.id;
+                                        const recCourseId = pt.suggestedCourseId;
+                                        setSelectedLead(null);
+                                        navigate(
+                                          `/students?enrollLeadId=${targetId}${recCourseId ? `&courseId=${recCourseId}` : ''}`
+                                        );
+                                      }}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '5px',
+                                        padding: '6px 10px',
+                                        borderRadius: '8px',
+                                        border: '1px solid #a7f3d0',
+                                        background: '#ecfdf5',
+                                        color: '#047857',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                      title="Chuyển sang Xếp lớp kèm Khóa học được đề xuất"
+                                    >
+                                      <GraduationCap size={13} />
+                                      <span>Xếp Lớp Ngay</span>
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             ) : (
                               <div style={{ fontSize: '12px', color: '#64748b', fontStyle: 'italic' }}>
@@ -2300,15 +2413,17 @@ export const LeadsPage: React.FC = () => {
                         Đặt Lịch Thi Placement Test Cho Học Viên Này
                       </Button>
 
-                      {canEnrollStudent && (
+                      {canEnrollStudent && selectedLead.pipelineStage === 'ENROLLED' && (
                         <Button
                           variant="glass"
                           size="md"
                           iconLeft={<GraduationCap size={16} />}
                           onClick={() => {
                             const targetId = selectedLead.id;
+                            const scoredTest = leadPlacementTests.find((t) => t.suggestedCourseId);
+                            const recCourseId = scoredTest?.suggestedCourseId;
                             setSelectedLead(null);
-                            navigate(`/students?enrollLeadId=${targetId}`);
+                            navigate(`/students?enrollLeadId=${targetId}${recCourseId ? `&courseId=${recCourseId}` : ''}`);
                           }}
                           style={{
                             background: '#ecfdf5',
@@ -2319,7 +2434,7 @@ export const LeadsPage: React.FC = () => {
                             justifyContent: 'center',
                           }}
                         >
-                          Chốt Ghi Danh & Xếp Lớp Ngay
+                          Xếp Lớp Cho Học Viên Này
                         </Button>
                       )}
                     </div>
@@ -2363,6 +2478,22 @@ export const LeadsPage: React.FC = () => {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {canDeleteLead && (
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      disabled={isDeletingLead || isSavingLead}
+                      onClick={handleDeleteLead}
+                      iconLeft={<Trash2 size={14} />}
+                      style={{
+                        background: '#fef2f2',
+                        color: '#dc2626',
+                        border: '1px solid #fecaca',
+                      }}
+                    >
+                      {isDeletingLead ? 'Đang xóa...' : 'Xóa Lead'}
+                    </Button>
+                  )}
                   <Button variant="glass" size="sm" onClick={() => setSelectedLead(null)}>
                     Đóng
                   </Button>
@@ -2384,6 +2515,32 @@ export const LeadsPage: React.FC = () => {
           </div>,
           document.body
         )}
+
+      {/* Printable Scorecard Modal from Lead Drawer */}
+      {printScorecardTest && (
+        <ScorecardPrintModal
+          isOpen={Boolean(printScorecardTest)}
+          onClose={() => setPrintScorecardTest(null)}
+          test={printScorecardTest}
+          scores={{
+            listening: printScorecardTest.listeningScore ?? 0,
+            reading: printScorecardTest.readingScore ?? 0,
+            writing: printScorecardTest.writingScore ?? 0,
+            speaking: printScorecardTest.speakingScore ?? 0,
+            overall: printScorecardTest.overallScore ?? 0,
+            feedback: printScorecardTest.examinerFeedback || '',
+          }}
+          recommendedCourse={
+            printScorecardTest.suggestedCourseName
+              ? {
+                  courseCode: printScorecardTest.suggestedCourseCode || 'COURSE',
+                  courseName: printScorecardTest.suggestedCourseName,
+                  targetOutput: '6.5+ IELTS',
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* 5. CREATE LEAD MODAL (FE-03B) */}
       <CreateLeadModal

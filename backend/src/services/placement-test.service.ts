@@ -324,6 +324,13 @@ export class PlacementTestService {
       throw AppError.notFound(`Không tìm thấy bài thi với ID = ${id}`);
     }
 
+    // Quy tắc nghiệp vụ BR-05 (UML-02): Không thể nhập điểm nếu trạng thái thí sinh đang là Vắng mặt hoặc Đã hủy
+    if (test.attendanceStatus === 'ABSENT' || test.attendanceStatus === 'CANCELLED') {
+      throw AppError.badRequest(
+        `Theo quy tắc BR-05, không thể nhập điểm khi trạng thái thí sinh đang là "${test.attendanceStatus}". Vui lòng cập nhật điểm danh sang Có mặt (PRESENT) trước khi chấm điểm.`
+      );
+    }
+
     // Kiểm tra thang điểm hợp lệ (0.0 - 9.0)
     const scoreFields: Array<[string, number | undefined]> = [
       ['Listening', dto.listeningScore],
