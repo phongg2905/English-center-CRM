@@ -20,6 +20,7 @@ export interface PlacementTest {
   speakingScore: number | null;
   overallScore: number | null;
   suggestedCourseId: number | null;
+  examinerId: number | null;
   examinerFeedback: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -33,6 +34,7 @@ export interface PlacementTestWithDetails extends PlacementTest {
   leadPipelineStage?: string;
   assignedSalesId: number | null;
   assignedSalesName: string | null;
+  examinerName: string | null;
   suggestedCourseCode: string | null;
   suggestedCourseName: string | null;
   suggestedCourseMinScore?: number | null;
@@ -46,7 +48,36 @@ export interface BookTestDto {
   timeSlot: string;
   room?: string;
   testType?: TestType;
+  examinerId?: number | null;
   notes?: string;
+}
+
+export interface ExaminerAvailabilityItem {
+  teacherId: number;
+  fullName: string;
+  email: string;
+  phoneNumber: string | null;
+  isAvailable: boolean;
+  conflictType: 'NONE' | 'CLASS' | 'OTHER_TEST';
+  conflictReason: string | null;
+  weeklyTestsCount: number;
+}
+
+export interface AlternativeSlotSuggestion {
+  date: string;
+  timeSlot: string;
+  availableTeachersCount: number;
+  sampleTeacherNames: string[];
+}
+
+export interface ExaminerAvailabilityResponse {
+  date: string;
+  timeSlot: string;
+  room?: string;
+  teachers: ExaminerAvailabilityItem[];
+  availableCount: number;
+  allBusy: boolean;
+  suggestedSlots: AlternativeSlotSuggestion[];
 }
 
 export interface RecordScoreDto {
@@ -72,6 +103,7 @@ export interface PlacementTestFilterQuery {
   room?: string;
   testType?: TestType;
   attendanceStatus?: AttendanceStatus;
+  examinerId?: number;
   search?: string;
   page?: number;
   limit?: number;

@@ -13,9 +13,11 @@ import {
   UserPlus,
   Award,
   GraduationCap,
+  UserCheck,
 } from 'lucide-react';
 import { PlacementTestService } from '../../services/placement-test.service';
 import { ScoringModal } from './ScoringModal';
+import { AssignExaminerModal } from './AssignExaminerModal';
 import { useAuth } from '../../hooks/useAuth';
 import { hasRequiredRole, ACTION_PERMISSIONS } from '../../config/rbac.config';
 import type { PlacementTestWithDetails, AttendanceStatus } from '../../types/placement-test';
@@ -42,12 +44,15 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
   const navigate = useNavigate();
   const { user } = useAuth();
   const canScore = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_SCORE);
+  const canAssignExaminer = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_ASSIGN_EXAMINER);
+  const canDeleteCandidate = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_DELETE_CANDIDATE);
   const canCancelShift = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_CANCEL_SHIFT);
   const canEnroll = hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_STUDENT);
 
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [scoringTest, setScoringTest] = useState<PlacementTestWithDetails | null>(null);
+  const [assigningTest, setAssigningTest] = useState<PlacementTestWithDetails | null>(null);
   const [isDeletingShift, setIsDeletingShift] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -332,6 +337,7 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
               <th>Thí Sinh / Học Viên</th>
               <th>Ca Thi & Phòng</th>
               <th>Loại Bài Thi</th>
+              <th>Giảng Viên Test</th>
               <th>Tư Vấn Viên</th>
               <th>Trạng Thái</th>
               <th>Kết Quả / Gợi Ý</th>
@@ -341,7 +347,7 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
           <tbody>
             {tests.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
+                <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
                   Không có thí sinh nào trong ca thi hoặc điều kiện lọc đã chọn.
                 </td>
               </tr>
@@ -381,6 +387,45 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
 
                     {/* Loại bài thi */}
                     <td>{getTestTypeBadge(item.testType)}</td>
+
+                    {/* Giảng viên phụ trách test (Examiner) */}
+                    <td>
+                      {canAssignExaminer ? (
+                        <button
+                          type="button"
+                          onClick={() => setAssigningTest(item)}
+                          title="Bấm để phân công / đổi giảng viên chấm thi (kiểm tra trùng lịch dạy)"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '4px 9px',
+                            borderRadius: '7px',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            background: item.examinerName ? '#eef2ff' : '#fffbeb',
+                            color: item.examinerName ? '#3730a3' : '#b45309',
+                            border: `1px solid ${item.examinerName ? '#c7d2fe' : '#fde68a'}`,
+                          }}
+                        >
+                          <UserCheck size={12} />
+                          <span>{item.examinerName || 'Phân công GV'}</span>
+                        </button>
+                      ) : (
+                        <span
+                          style={{
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            color: item.examinerName ? '#334155' : '#94a3b8',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.examinerName || 'Giáo vụ phụ trách'}
+                        </span>
+                      )}
+                    </td>
 
                     {/* Tư vấn viên */}
                     <td>
@@ -537,21 +582,23 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
                         )}
 
                         {/* Nút Xóa thí sinh khỏi ca thi */}
-                        <button
-                          type="button"
-                          className="pt-btn-touch"
-                          style={{
-                            background: '#fef2f2',
-                            color: '#dc2626',
-                            border: '1px solid #fecaca',
-                            marginLeft: '4px',
-                          }}
-                          onClick={() => handleDeleteCandidate(item.id, item.leadFullName || `Thí sinh #${item.leadId}`)}
-                          disabled={isUpdating || deletingId === item.id}
-                          title="Xóa thí sinh khỏi ca thi (giải phóng chỗ)"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        {canDeleteCandidate && (
+                          <button
+                            type="button"
+                            className="pt-btn-touch"
+                            style={{
+                              background: '#fef2f2',
+                              color: '#dc2626',
+                              border: '1px solid #fecaca',
+                              marginLeft: '4px',
+                            }}
+                            onClick={() => handleDeleteCandidate(item.id, item.leadFullName || `Thí sinh #${item.leadId}`)}
+                            disabled={isUpdating || deletingId === item.id}
+                            title="Xóa thí sinh khỏi ca thi (giải phóng chỗ)"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -582,6 +629,19 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
           onScoreSaved={() => {
             onAttendanceChanged();
             setScoringTest(null);
+          }}
+        />
+      )}
+
+      {assigningTest && (
+        <AssignExaminerModal
+          isOpen={Boolean(assigningTest)}
+          test={assigningTest}
+          onClose={() => setAssigningTest(null)}
+          onAssigned={() => {
+            setFeedbackMsg({ text: '✓ Đã cập nhật phân công giảng viên chấm thi thành công!' });
+            setTimeout(() => setFeedbackMsg(null), 3000);
+            onAttendanceChanged();
           }}
         />
       )}

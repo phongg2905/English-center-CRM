@@ -15,10 +15,33 @@ import {
 export const MAX_ROOM_CAPACITY = 10;
 
 export class PlacementTestRepository {
+  private static examinerColumnEnsured = false;
+
+  /**
+   * Đảm bảo cột examiner_id tồn tại trên bảng placement_tests (tự động migrate an toàn)
+   */
+  static async ensureExaminerColumn(): Promise<void> {
+    if (this.examinerColumnEnsured) return;
+    try {
+      await query(`
+        ALTER TABLE placement_tests
+        ADD COLUMN IF NOT EXISTS examiner_id INT REFERENCES users(id) ON DELETE SET NULL;
+      `);
+      await query(`
+        CREATE INDEX IF NOT EXISTS idx_placement_tests_examiner
+        ON placement_tests(examiner_id);
+      `);
+      this.examinerColumnEnsured = true;
+    } catch {
+      this.examinerColumnEnsured = true;
+    }
+  }
+
   /**
    * Lấy danh sách bài test phân trang kèm bộ lọc đa tiêu chí
    */
   static async findAll(filters: PlacementTestFilterQuery): Promise<PaginatedPlacementTests> {
+    await this.ensureExaminerColumn();
     const page = Math.max(1, Number(filters.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(filters.limit) || 10));
     const offset = (page - 1) * limit;
@@ -62,6 +85,11 @@ export class PlacementTestRepository {
       params.push(filters.attendanceStatus);
     }
 
+    if (filters.examinerId) {
+      conditions.push(`pt.examiner_id = $${paramIndex++}`);
+      params.push(filters.examinerId);
+    }
+
     if (filters.search) {
       conditions.push(`(l.full_name ILIKE $${paramIndex} OR l.phone_number ILIKE $${paramIndex})`);
       params.push(`%${filters.search}%`);
@@ -100,6 +128,7 @@ export class PlacementTestRepository {
         pt.speaking_score::float AS "speakingScore",
         pt.overall_score::float AS "overallScore",
         pt.suggested_course_id AS "suggestedCourseId",
+        pt.examiner_id AS "examinerId",
         pt.examiner_feedback AS "examinerFeedback",
         pt.created_at AS "createdAt",
         pt.updated_at AS "updatedAt",
@@ -110,6 +139,7 @@ export class PlacementTestRepository {
         l.pipeline_stage AS "leadPipelineStage",
         l.assigned_sales_id AS "assignedSalesId",
         u.full_name AS "assignedSalesName",
+        ex.full_name AS "examinerName",
         c.course_code AS "suggestedCourseCode",
         c.course_name AS "suggestedCourseName",
         c.min_entry_score::float AS "suggestedCourseMinScore",
@@ -118,6 +148,7 @@ export class PlacementTestRepository {
       FROM placement_tests pt
       JOIN leads l ON pt.lead_id = l.id
       LEFT JOIN users u ON l.assigned_sales_id = u.id
+      LEFT JOIN users ex ON pt.examiner_id = ex.id
       LEFT JOIN courses c ON pt.suggested_course_id = c.id
       ${whereClause}
       ORDER BY ${sortColumn} ${sortDirection}, pt.time_slot ASC
@@ -144,6 +175,7 @@ export class PlacementTestRepository {
    * Lấy chi tiết một bài test theo ID
    */
   static async findById(id: number): Promise<PlacementTestWithDetails | null> {
+    await this.ensureExaminerColumn();
     const sql = `
       SELECT 
         pt.id,
@@ -159,6 +191,7 @@ export class PlacementTestRepository {
         pt.speaking_score::float AS "speakingScore",
         pt.overall_score::float AS "overallScore",
         pt.suggested_course_id AS "suggestedCourseId",
+        pt.examiner_id AS "examinerId",
         pt.examiner_feedback AS "examinerFeedback",
         pt.created_at AS "createdAt",
         pt.updated_at AS "updatedAt",
@@ -169,6 +202,7 @@ export class PlacementTestRepository {
         l.pipeline_stage AS "leadPipelineStage",
         l.assigned_sales_id AS "assignedSalesId",
         u.full_name AS "assignedSalesName",
+        ex.full_name AS "examinerName",
         c.course_code AS "suggestedCourseCode",
         c.course_name AS "suggestedCourseName",
         c.min_entry_score::float AS "suggestedCourseMinScore",
@@ -177,6 +211,7 @@ export class PlacementTestRepository {
       FROM placement_tests pt
       JOIN leads l ON pt.lead_id = l.id
       LEFT JOIN users u ON l.assigned_sales_id = u.id
+      LEFT JOIN users ex ON pt.examiner_id = ex.id
       LEFT JOIN courses c ON pt.suggested_course_id = c.id
       WHERE pt.id = $1
     `;
@@ -240,10 +275,11 @@ export class PlacementTestRepository {
    * Đặt lịch thi mới (Create Placement Test)
    */
   static async create(data: BookTestDto & { room: string; testType: string }): Promise<PlacementTestWithDetails> {
+    await this.ensureExaminerColumn();
     const insertSql = `
       INSERT INTO placement_tests (
-        lead_id, test_date, time_slot, room, test_type, attendance_status, examiner_feedback
-      ) VALUES ($1, $2, $3, $4, $5, 'SCHEDULED', $6)
+        lead_id, test_date, time_slot, room, test_type, attendance_status, examiner_id, examiner_feedback
+      ) VALUES ($1, $2, $3, $4, $5, 'SCHEDULED', $6, $7)
       RETURNING id
     `;
     const insertRes = await query(insertSql, [
@@ -252,12 +288,112 @@ export class PlacementTestRepository {
       data.timeSlot,
       data.room,
       data.testType,
+      data.examinerId ?? null,
       data.notes || null,
     ]);
     const newId = insertRes.rows[0].id;
     const testWithDetails = await this.findById(newId);
     if (!testWithDetails) throw new Error('Không thể tải bài thi vừa tạo');
     return testWithDetails;
+  }
+
+  /**
+   * Phân công / gỡ giảng viên phụ trách test đầu vào (Examiner)
+   */
+  static async updateExaminer(
+    id: number,
+    examinerId: number | null
+  ): Promise<PlacementTestWithDetails | null> {
+    await this.ensureExaminerColumn();
+    await query(
+      `UPDATE placement_tests SET examiner_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
+      [examinerId, id]
+    );
+    return this.findById(id);
+  }
+
+  /**
+   * Lấy danh sách giảng viên đang hoạt động để kiểm tra lịch rảnh/bận
+   */
+  static async getActiveTeachers(): Promise<
+    Array<{ id: number; fullName: string; email: string; phoneNumber: string | null }>
+  > {
+    const sql = `
+      SELECT u.id, u.full_name AS "fullName", u.email, u.phone_number AS "phoneNumber"
+      FROM users u
+      JOIN roles r ON u.role_id = r.id
+      WHERE r.role_code = 'TEACHER' AND u.is_active = TRUE
+      ORDER BY u.full_name ASC
+    `;
+    const res = await query(sql);
+    return res.rows;
+  }
+
+  /**
+   * Lấy tất cả lớp học đang hoạt động để kiểm tra trùng lịch dạy với ca test
+   */
+  static async getActiveClassesForConflict(): Promise<
+    Array<{
+      id: number;
+      classCode: string;
+      className: string;
+      scheduleDays: string;
+      timeSlot: string;
+      room: string | null;
+      teacherName: string | null;
+      startDate: string | null;
+      status: string;
+    }>
+  > {
+    const sql = `
+      SELECT
+        id,
+        class_code AS "classCode",
+        class_name AS "className",
+        schedule_days AS "scheduleDays",
+        time_slot AS "timeSlot",
+        room,
+        teacher_name AS "teacherName",
+        start_date::text AS "startDate",
+        status
+      FROM classes
+      WHERE status NOT IN ('COMPLETED', 'CANCELLED')
+    `;
+    const res = await query(sql);
+    return res.rows;
+  }
+
+  /**
+   * Lấy các bài test đang kích hoạt trong khoảng ngày để đếm tải tuần & check trùng ca test
+   */
+  static async getTestsInDateRangeForConflict(
+    startDate: string,
+    endDate: string
+  ): Promise<
+    Array<{
+      id: number;
+      testDate: string;
+      timeSlot: string;
+      room: string | null;
+      examinerId: number | null;
+      attendanceStatus: string;
+    }>
+  > {
+    await this.ensureExaminerColumn();
+    const sql = `
+      SELECT
+        id,
+        test_date::text AS "testDate",
+        time_slot AS "timeSlot",
+        room,
+        examiner_id AS "examinerId",
+        attendance_status AS "attendanceStatus"
+      FROM placement_tests
+      WHERE test_date >= $1 AND test_date <= $2
+        AND attendance_status != 'CANCELLED'
+    `;
+    const res = await query(sql, [startDate, endDate]);
+    return res.rows;
   }
 
   /**

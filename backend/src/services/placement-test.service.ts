@@ -12,9 +12,83 @@ import {
   ShiftSlotAvailability,
   CourseSummary,
   ClassSummary,
+  ExaminerAvailabilityItem,
+  ExaminerAvailabilityResponse,
+  AlternativeSlotSuggestion,
 } from '../types/placement-test.types.js';
 import { AppError } from '../utils/AppError.js';
 import { logger } from '../utils/logger.js';
+
+const STANDARD_TEST_SLOTS = [
+  '09:00 - 10:30',
+  '14:00 - 15:30',
+  '14:30 - 16:00',
+  '18:00 - 19:30',
+];
+
+const SCHEDULE_DAY_MAP: Record<string, number[]> = {
+  MON_WED_FRI: [1, 3, 5],
+  TUE_THU_SAT: [2, 4, 6],
+  WEEKEND: [6, 0],
+};
+
+function normalizeVN(str: string): string {
+  return str
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function teacherMatchesClass(classTeacherName: string | null | undefined, teacherFullName: string): boolean {
+  if (!classTeacherName || !teacherFullName) return false;
+  const clsNorm = normalizeVN(classTeacherName);
+  const userNorm = normalizeVN(teacherFullName);
+  if (!clsNorm || !userNorm) return false;
+  if (clsNorm.includes(userNorm) || userNorm.includes(clsNorm)) return true;
+  // Khớp thêm tên tiếng Anh trong ngoặc (VD: "Ms. Emily", "Mr. David")
+  const aliasMatch = teacherFullName.match(/\(([^)]+)\)/);
+  if (aliasMatch?.[1]) {
+    const aliasNorm = normalizeVN(aliasMatch[1]);
+    if (aliasNorm && clsNorm.includes(aliasNorm)) return true;
+  }
+  return false;
+}
+
+function parseTimeSlotRange(slot: string): { start: number; end: number } | null {
+  const matches = slot.match(/(\d{1,2}):(\d{2})/g);
+  if (!matches || matches.length < 2) return null;
+  const [sh, sm] = matches[0].split(':').map(Number);
+  const [eh, em] = matches[1].split(':').map(Number);
+  if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) return null;
+  return { start: sh * 60 + sm, end: eh * 60 + em };
+}
+
+function timeSlotsOverlap(slotA: string, slotB: string): boolean {
+  const a = parseTimeSlotRange(slotA);
+  const b = parseTimeSlotRange(slotB);
+  if (!a || !b) {
+    return slotA.trim() === slotB.trim();
+  }
+  return a.start < b.end && b.start < a.end;
+}
+
+function addDaysToIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function getWeekdayFromIso(isoDate: string): number {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
 
 export class PlacementTestService {
   /**
@@ -104,6 +178,22 @@ export class PlacementTestService {
         );
       }
 
+      // 4b. Kiểm tra trùng lịch dạy/coi thi nếu có phân công Giảng viên chấm test (examinerId)
+      let validatedExaminerId: number | null = null;
+      if (dto.examinerId) {
+        const availability = await this.getAvailableExaminers(dto.testDate, dto.timeSlot, room);
+        const targetTeacher = availability.teachers.find((t) => t.teacherId === Number(dto.examinerId));
+        if (!targetTeacher) {
+          throw AppError.notFound(`Không tìm thấy giảng viên đang hoạt động với ID = ${dto.examinerId}`);
+        }
+        if (!targetTeacher.isAvailable) {
+          throw AppError.conflict(
+            `Không thể phân công giảng viên "${targetTeacher.fullName}": ${targetTeacher.conflictReason}. Vui lòng chọn giảng viên khác hoặc chuyển khung giờ ca thi.`
+          );
+        }
+        validatedExaminerId = targetTeacher.teacherId;
+      }
+
       // 5. Tạo lịch thi mới (kèm bắt ngoại lệ ràng buộc CSDL 23505 / 23514)
       let createdTest: PlacementTestWithDetails;
       try {
@@ -113,6 +203,7 @@ export class PlacementTestService {
           timeSlot: dto.timeSlot,
           room,
           testType,
+          examinerId: validatedExaminerId,
           notes: dto.notes,
         });
       } catch (err: any) {
@@ -197,6 +288,10 @@ export class PlacementTestService {
     const test = await PlacementTestRepository.findById(id);
     if (!test) {
       throw AppError.notFound(`Không tìm thấy bài thi với ID = ${id}`);
+    }
+
+    if (userRole?.toUpperCase() === 'TEACHER' && test.examinerId !== userId) {
+      throw AppError.forbidden('Giảng viên chỉ được cập nhật điểm danh cho thí sinh được phân công phụ trách');
     }
 
     const validStatuses = ['SCHEDULED', 'PRESENT', 'ABSENT', 'CANCELLED'];
@@ -322,6 +417,10 @@ export class PlacementTestService {
     const test = await PlacementTestRepository.findById(id);
     if (!test) {
       throw AppError.notFound(`Không tìm thấy bài thi với ID = ${id}`);
+    }
+
+    if (userRole?.toUpperCase() === 'TEACHER' && test.examinerId !== userId) {
+      throw AppError.forbidden('Giảng viên chỉ được nhập điểm cho thí sinh được phân công phụ trách');
     }
 
     // Quy tắc nghiệp vụ BR-05 (UML-02): Không thể nhập điểm nếu trạng thái thí sinh đang là Vắng mặt hoặc Đã hủy
@@ -475,5 +574,195 @@ export class PlacementTestService {
       endDate = nextWeek.toISOString().split('T')[0];
     }
     return PlacementTestRepository.getShiftsAvailability(startDate, endDate, room);
+  }
+
+  /**
+   * Kiểm tra Giảng viên rảnh/bận cho 1 ca thi cụ thể (check trùng lịch dạy lớp & ca test phòng khác)
+   * Nếu TẤT CẢ giảng viên đều bận -> tự động quét và gợi ý các khung giờ còn GV rảnh gần nhất.
+   */
+  static async getAvailableExaminers(
+    date: string,
+    timeSlot: string,
+    room?: string,
+    excludeTestId?: number
+  ): Promise<ExaminerAvailabilityResponse> {
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw AppError.badRequest('Ngày thi không hợp lệ (định dạng YYYY-MM-DD)');
+    }
+    if (!timeSlot || !timeSlot.trim()) {
+      throw AppError.badRequest('Khung giờ thi (timeSlot) không được để trống');
+    }
+
+    const weekStart = addDaysToIso(date, -3);
+    const weekEnd = addDaysToIso(date, 4);
+
+    const [teachers, activeClasses, rangeTests] = await Promise.all([
+      PlacementTestRepository.getActiveTeachers(),
+      PlacementTestRepository.getActiveClassesForConflict(),
+      PlacementTestRepository.getTestsInDateRangeForConflict(weekStart, weekEnd),
+    ]);
+
+    const evaluateSlot = (targetDate: string, targetSlot: string, targetRoom?: string): ExaminerAvailabilityItem[] => {
+      const weekday = getWeekdayFromIso(targetDate);
+      const normTargetRoom = (targetRoom || '').trim().toLowerCase();
+
+      return teachers
+        .map((teacher): ExaminerAvailabilityItem => {
+          const weeklyTestsCount = rangeTests.filter((t) => t.examinerId === teacher.id).length;
+
+          // 1. Check trùng lịch dạy các lớp đang hoạt động
+          const conflictingClass = activeClasses.find((cls) => {
+            if (!teacherMatchesClass(cls.teacherName, teacher.fullName)) return false;
+            const days = SCHEDULE_DAY_MAP[cls.scheduleDays] || [];
+            if (!days.includes(weekday)) return false;
+            if (cls.startDate && cls.startDate.split('T')[0] > targetDate) return false;
+            return timeSlotsOverlap(cls.timeSlot, targetSlot);
+          });
+
+          if (conflictingClass) {
+            return {
+              teacherId: teacher.id,
+              fullName: teacher.fullName,
+              email: teacher.email,
+              phoneNumber: teacher.phoneNumber,
+              isAvailable: false,
+              conflictType: 'CLASS',
+              conflictReason: `Bận dạy lớp ${conflictingClass.classCode} (${conflictingClass.timeSlot})`,
+              weeklyTestsCount,
+            };
+          }
+
+          // 2. Check trùng ca test ở PHÒNG KHÁC trong cùng ngày & khung giờ
+          const conflictingTest = rangeTests.find((t) => {
+            if (t.examinerId !== teacher.id) return false;
+            if (excludeTestId && t.id === excludeTestId) return false;
+            if (t.testDate.split('T')[0] !== targetDate) return false;
+            if (!timeSlotsOverlap(t.timeSlot, targetSlot)) return false;
+            // Nếu cùng 1 phòng thi (ghép chung ca) thì giảng viên đó có thể phụ trách luôn cả ca
+            const normTestRoom = (t.room || '').trim().toLowerCase();
+            if (normTargetRoom && normTestRoom && normTargetRoom === normTestRoom) {
+              return false;
+            }
+            return true;
+          });
+
+          if (conflictingTest) {
+            return {
+              teacherId: teacher.id,
+              fullName: teacher.fullName,
+              email: teacher.email,
+              phoneNumber: teacher.phoneNumber,
+              isAvailable: false,
+              conflictType: 'OTHER_TEST',
+              conflictReason: `Đang coi thi tại ${conflictingTest.room || 'phòng khác'} (${conflictingTest.timeSlot})`,
+              weeklyTestsCount,
+            };
+          }
+
+          return {
+            teacherId: teacher.id,
+            fullName: teacher.fullName,
+            email: teacher.email,
+            phoneNumber: teacher.phoneNumber,
+            isAvailable: true,
+            conflictType: 'NONE',
+            conflictReason: null,
+            weeklyTestsCount,
+          };
+        })
+        .sort((a, b) => {
+          if (a.isAvailable !== b.isAvailable) return a.isAvailable ? -1 : 1;
+          if (a.weeklyTestsCount !== b.weeklyTestsCount) return a.weeklyTestsCount - b.weeklyTestsCount;
+          return a.fullName.localeCompare(b.fullName, 'vi');
+        });
+    };
+
+    const evaluatedTeachers = evaluateSlot(date, timeSlot, room);
+    const availableCount = evaluatedTeachers.filter((t) => t.isAvailable).length;
+    const allBusy = availableCount === 0;
+
+    // Nếu TẤT CẢ giảng viên đều bận -> tự động tìm tối đa 4 khung giờ thay thế còn GV rảnh trong 4 ngày tới
+    const suggestedSlots: AlternativeSlotSuggestion[] = [];
+    if (allBusy && teachers.length > 0) {
+      for (let offset = 0; offset <= 3 && suggestedSlots.length < 4; offset++) {
+        const candDate = addDaysToIso(date, offset);
+        for (const candSlot of STANDARD_TEST_SLOTS) {
+          if (offset === 0 && candSlot === timeSlot) continue;
+          const res = evaluateSlot(candDate, candSlot, room);
+          const freeList = res.filter((t) => t.isAvailable);
+          if (freeList.length > 0) {
+            suggestedSlots.push({
+              date: candDate,
+              timeSlot: candSlot,
+              availableTeachersCount: freeList.length,
+              sampleTeacherNames: freeList.slice(0, 2).map((t) => t.fullName),
+            });
+            if (suggestedSlots.length >= 4) break;
+          }
+        }
+      }
+    }
+
+    return {
+      date,
+      timeSlot,
+      room,
+      teachers: evaluatedTeachers,
+      availableCount,
+      allBusy,
+      suggestedSlots,
+    };
+  }
+
+  /**
+   * Phân công (hoặc chuyển sang Giáo vụ trực tiếp) Giảng viên phụ trách ca test
+   */
+  static async assignExaminer(
+    testId: number,
+    examinerId: number | null,
+    userId: number
+  ): Promise<PlacementTestWithDetails> {
+    const test = await PlacementTestRepository.findById(testId);
+    if (!test) {
+      throw AppError.notFound(`Không tìm thấy bài thi với ID = ${testId}`);
+    }
+
+    let examinerNameLog = 'Giáo vụ trực tiếp / Chờ phân công';
+    if (examinerId !== null) {
+      const availability = await this.getAvailableExaminers(
+        test.testDate.split('T')[0],
+        test.timeSlot,
+        test.room || undefined,
+        test.id
+      );
+      const target = availability.teachers.find((t) => t.teacherId === examinerId);
+      if (!target) {
+        throw AppError.notFound(`Không tìm thấy giảng viên đang hoạt động với ID = ${examinerId}`);
+      }
+      if (!target.isAvailable) {
+        throw AppError.conflict(
+          `Không thể phân công giảng viên "${target.fullName}": ${target.conflictReason}.`
+        );
+      }
+      examinerNameLog = target.fullName;
+    }
+
+    const updated = await PlacementTestRepository.updateExaminer(testId, examinerId);
+    if (!updated) {
+      throw AppError.internal('Cập nhật phân công giảng viên chấm thi thất bại');
+    }
+
+    try {
+      await LeadRepository.createInteraction(test.leadId, userId, {
+        interactionType: 'SYSTEM_NOTE',
+        potentialLevel: 'WARM',
+        content: `Phân công giám khảo Placement Test (${test.testDate} · ${test.timeSlot}): ${examinerNameLog}.`,
+      });
+    } catch (err: any) {
+      logger.warn('Ghi log phân công giám khảo thất bại:', err.message);
+    }
+
+    logger.info(`✅ Đã phân công giám khảo bài thi ID=${testId}: ${examinerNameLog}`);
+    return updated;
   }
 }

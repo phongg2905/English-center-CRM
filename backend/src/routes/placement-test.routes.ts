@@ -23,8 +23,18 @@ router.post(
  */
 router.get(
   '/availability',
-  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC', 'TEACHER'),
   PlacementTestController.getAvailability
+);
+
+/**
+ * @route GET /api/placement-tests/available-examiners
+ * @desc  Kiểm tra lịch rảnh/bận của Giảng viên (chống trùng lịch dạy) + gợi ý ca thay thế
+ */
+router.get(
+  '/available-examiners',
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  PlacementTestController.getAvailableExaminers
 );
 
 /**
@@ -33,17 +43,17 @@ router.get(
  */
 router.get(
   '/recommend-course',
-  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC', 'TEACHER'),
   PlacementTestController.recommendCourse
 );
 
 /**
  * @route GET /api/placement-tests
- * @desc  Lấy danh sách các ca thi và thí sinh theo ngày/tuần có phân trang & lọc
+ * @desc  Lấy danh sách các ca thi và thí sinh theo ngày/tuần có phân trang & lọc (TEACHER chỉ xem ca được phân công)
  */
 router.get(
   '/',
-  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC', 'TEACHER'),
   PlacementTestController.getTests
 );
 
@@ -53,8 +63,18 @@ router.get(
  */
 router.get(
   '/:id',
-  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC', 'TEACHER'),
   PlacementTestController.getTestById
+);
+
+/**
+ * @route PATCH /api/placement-tests/:id/examiner
+ * @desc  Phân công Giảng viên chấm thi (có kiểm tra chống trùng lịch dạy & ca thi)
+ */
+router.patch(
+  '/:id/examiner',
+  authorizeRoles('ADMIN', 'ACADEMIC'),
+  PlacementTestController.assignExaminer
 );
 
 /**
@@ -63,7 +83,7 @@ router.get(
  */
 router.patch(
   '/:id/attendance',
-  authorizeRoles('ADMIN', 'ACADEMIC', 'SALES'),
+  authorizeRoles('ADMIN', 'ACADEMIC', 'SALES', 'TEACHER'),
   PlacementTestController.updateAttendance
 );
 
@@ -73,7 +93,7 @@ router.patch(
  */
 router.post(
   '/:id/score',
-  authorizeRoles('ADMIN', 'ACADEMIC'),
+  authorizeRoles('ADMIN', 'ACADEMIC', 'TEACHER'),
   PlacementTestController.recordScore
 );
 

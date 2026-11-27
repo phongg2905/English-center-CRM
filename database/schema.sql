@@ -231,6 +231,7 @@ CREATE TABLE placement_tests (
     speaking_score NUMERIC(3,1) CHECK (speaking_score IS NULL OR (speaking_score >= 0.0 AND speaking_score <= 9.0)),
     overall_score NUMERIC(3,1) CHECK (overall_score IS NULL OR (overall_score >= 0.0 AND overall_score <= 9.0)),
     suggested_course_id INT REFERENCES courses(id) ON DELETE SET NULL,
+    examiner_id INT REFERENCES users(id) ON DELETE SET NULL,
     examiner_feedback TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,

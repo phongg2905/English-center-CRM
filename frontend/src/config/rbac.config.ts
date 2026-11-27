@@ -12,8 +12,8 @@ export const ROUTE_PERMISSIONS: Record<string, UserRole[]> = {
   leads: ['ADMIN', 'SALES', 'ACADEMIC'],
 
   // Khảo thí & Lịch thi Placement Test
-  // (Giảng viên không tham gia đặt lịch/tiếp nhận thí sinh - Backend cũng chặn TEACHER)
-  tests: ['ADMIN', 'SALES', 'ACADEMIC'],
+  // (TEACHER chỉ xem & chấm điểm các thí sinh được Giáo vụ phân công phụ trách)
+  tests: ['ADMIN', 'SALES', 'ACADEMIC', 'TEACHER'],
 
   // Quản lý Học viên & Ghi danh
   students: ['ADMIN', 'SALES', 'ACADEMIC', 'TEACHER'],
@@ -41,7 +41,9 @@ export const ROUTE_PERMISSIONS: Record<string, UserRole[]> = {
  */
 export const ACTION_PERMISSIONS = {
   // Khảo thí
-  TEST_SCORE: ['ADMIN', 'ACADEMIC'] as UserRole[],
+  TEST_BOOK: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
+  TEST_ASSIGN_EXAMINER: ['ADMIN', 'ACADEMIC'] as UserRole[],
+  TEST_SCORE: ['ADMIN', 'ACADEMIC', 'TEACHER'] as UserRole[],
   TEST_CANCEL_SHIFT: ['ADMIN', 'ACADEMIC'] as UserRole[],
   TEST_DELETE_CANDIDATE: ['ADMIN', 'ACADEMIC'] as UserRole[],
 

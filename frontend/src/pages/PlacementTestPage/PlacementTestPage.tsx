@@ -22,9 +22,14 @@ import { QuickBookModal } from './QuickBookModal';
 import { ShiftRosterModal } from './ShiftRosterModal';
 import { formatLocalDate, getMondayOfWeek } from '../../utils/date';
 import { TableSkeleton, CalendarSkeleton } from '../../components/ui';
+import { useAuth } from '../../hooks/useAuth';
+import { hasRequiredRole, ACTION_PERMISSIONS } from '../../config/rbac.config';
 import './PlacementTestPage.css';
 
 export const PlacementTestPage: React.FC = () => {
+  const { user } = useAuth();
+  const isTeacher = String(user?.role || '').toUpperCase() === 'TEACHER';
+  const canBookTest = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_BOOK);
   const [searchParams, setSearchParams] = useSearchParams();
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(() => getMondayOfWeek(new Date()));
   const [tests, setTests] = useState<PlacementTestWithDetails[]>([]);
@@ -36,7 +41,9 @@ export const PlacementTestPage: React.FC = () => {
   const [selectedTestType, setSelectedTestType] = useState<string>('ALL');
   const [selectedAttendance, setSelectedAttendance] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [quickDateFilter, setQuickDateFilter] = useState<'today' | 'tomorrow' | 'week' | 'all'>('week');
+  const [quickDateFilter, setQuickDateFilter] = useState<'today' | 'tomorrow' | 'week' | 'all'>(
+    isTeacher ? 'all' : 'week'
+  );
 
   // Selected shift for drill-down into Candidate Roster
   const [selectedShift, setSelectedShift] = useState<{
@@ -46,7 +53,7 @@ export const PlacementTestPage: React.FC = () => {
   } | null>(null);
 
   // View Mode: 'calendar' (Calendar + Roster) vs 'table' (Pure Roster)
-  const [viewMode, setViewMode] = useState<'calendar' | 'table'>('calendar');
+  const [viewMode, setViewMode] = useState<'calendar' | 'table'>(isTeacher ? 'table' : 'calendar');
 
   // Quick Booking Modal State
   const [isBookingOpen, setIsBookingOpen] = useState<boolean>(false);
@@ -175,8 +182,9 @@ export const PlacementTestPage: React.FC = () => {
       const matchEmail = (t.leadEmail || '').toLowerCase().includes(q);
       const matchRoom = (t.room || '').toLowerCase().includes(q);
       const matchSales = (t.assignedSalesName || '').toLowerCase().includes(q);
+      const matchExaminer = (t.examinerName || '').toLowerCase().includes(q);
       const matchCourse = (t.suggestedCourseName || '').toLowerCase().includes(q);
-      if (!matchName && !matchPhone && !matchEmail && !matchRoom && !matchSales && !matchCourse) {
+      if (!matchName && !matchPhone && !matchEmail && !matchRoom && !matchSales && !matchExaminer && !matchCourse) {
         return false;
       }
     }
@@ -224,8 +232,25 @@ export const PlacementTestPage: React.FC = () => {
 
   return (
     <div className="placement-test-page">
+      {/* Teacher scope notice */}
+      {isTeacher && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: '10px',
+            background: '#eef2ff',
+            border: '1px solid #c7d2fe',
+            color: '#3730a3',
+            fontSize: '13px',
+            fontWeight: 600,
+          }}
+        >
+          Hiển thị danh sách thí sinh Placement Test được Giáo vụ phân công cho bạn phụ trách chấm thi & đánh giá năng lực.
+        </div>
+      )}
+
       {/* Capacity Alert (displays when shifts are full) */}
-      <ShiftCapacityAlert slots={availabilitySlots} tests={tests} />
+      {!isTeacher && <ShiftCapacityAlert slots={availabilitySlots} tests={tests} />}
 
       {/* Unified Action & Filter Toolbar (Dual-Wing) */}
       <div className="pt-filter-card">
@@ -310,15 +335,17 @@ export const PlacementTestPage: React.FC = () => {
               Làm mới
             </button>
 
-            <button
-              type="button"
-              className="pt-btn-touch pt-btn-present active"
-              style={{ height: '36px', padding: '0 16px', fontSize: '13px', background: 'var(--brand-gradient)' }}
-              onClick={() => handleOpenBookingModal()}
-            >
-              <Plus size={15} />
-              Đặt Lịch Hẹn Test Mới
-            </button>
+            {canBookTest && (
+              <button
+                type="button"
+                className="pt-btn-touch pt-btn-present active"
+                style={{ height: '36px', padding: '0 16px', fontSize: '13px', background: 'var(--brand-gradient)' }}
+                onClick={() => handleOpenBookingModal()}
+              >
+                <Plus size={15} />
+                Đặt Lịch Hẹn Test Mới
+              </button>
+            )}
           </div>
         </div>
 

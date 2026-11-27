@@ -15,7 +15,12 @@ import {
   Plus,
 } from 'lucide-react';
 import { PlacementTestService } from '../../services/placement-test.service';
-import type { TestType, ShiftSlotAvailability, LeadSimple } from '../../types/placement-test';
+import type {
+  TestType,
+  ShiftSlotAvailability,
+  LeadSimple,
+  ExaminerAvailabilityResponse,
+} from '../../types/placement-test';
 import { formatLocalDate } from '../../utils/date';
 
 interface QuickBookModalProps {
@@ -72,6 +77,9 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
     initialRoom || 'Room 101 - Tầng 1'
   );
   const [testType, setTestType] = useState<TestType>('IELTS');
+  const [selectedExaminerId, setSelectedExaminerId] = useState<string>('');
+  const [examinerAvail, setExaminerAvail] = useState<ExaminerAvailabilityResponse | null>(null);
+  const [isLoadingExaminers, setIsLoadingExaminers] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
 
   const [loading, setLoading] = useState(false);
@@ -81,6 +89,7 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setErrorMsg(null);
+      setSelectedExaminerId('');
       if (initialLeadId) {
         setActiveTab('select_existing');
         setSelectedLeadIds([initialLeadId]);
@@ -92,6 +101,34 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
         .catch(() => {});
     }
   }, [isOpen, initialLeadId]);
+
+  // Kiểm tra tự động Giảng viên rảnh/bận mỗi khi thay đổi Ngày / Ca / Phòng
+  useEffect(() => {
+    if (!isOpen || !testDate || !timeSlot) return;
+    let cancelled = false;
+    setIsLoadingExaminers(true);
+    PlacementTestService.getAvailableExaminers(testDate, timeSlot, room)
+      .then((res) => {
+        if (cancelled) return;
+        setExaminerAvail(res);
+        // Nếu GV đang chọn bỗng bị bận ở ca mới -> reset về Chưa phân công
+        if (selectedExaminerId) {
+          const stillFree = res.teachers.some(
+            (t) => String(t.teacherId) === selectedExaminerId && t.isAvailable
+          );
+          if (!stillFree) setSelectedExaminerId('');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setExaminerAvail(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingExaminers(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, testDate, timeSlot, room]);
 
   // Update initial fields when changed
   useEffect(() => {
@@ -208,6 +245,7 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
             timeSlot,
             room,
             testType,
+            examinerId: selectedExaminerId ? Number(selectedExaminerId) : null,
             notes: notes.trim() || undefined,
           });
         }
@@ -231,6 +269,7 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
             timeSlot,
             room,
             testType,
+            examinerId: selectedExaminerId ? Number(selectedExaminerId) : null,
             notes: notes.trim() || undefined,
           });
         }
@@ -564,6 +603,102 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
                   <option value="GENERAL">Cambridge / Giao Tiếp (GENERAL)</option>
                 </select>
               </div>
+            </div>
+
+            {/* Phân công Giảng viên chấm thi (Kiểm tra trùng lịch dạy tự động) */}
+            <div className="pt-form-group">
+              <label className="pt-form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>
+                  <User size={13} style={{ display: 'inline', marginRight: '4px', verticalAlign: 'middle' }} />
+                  Giảng Viên Test Đầu Vào (Tùy chọn)
+                </span>
+                {examinerAvail && (
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: examinerAvail.allBusy ? '#d97706' : '#059669',
+                    }}
+                  >
+                    {isLoadingExaminers
+                      ? 'Đang check lịch dạy...'
+                      : examinerAvail.allBusy
+                        ? '⚠ 0 GV rảnh ca này'
+                        : `✓ ${examinerAvail.availableCount}/${examinerAvail.teachers.length} GV rảnh`}
+                  </span>
+                )}
+              </label>
+
+              <select
+                className="pt-form-select"
+                value={selectedExaminerId}
+                onChange={(e) => setSelectedExaminerId(e.target.value)}
+                disabled={isLoadingExaminers}
+              >
+                <option value="">-- Chưa phân công (Giáo vụ trực tiếp / Xếp sau) --</option>
+                {(examinerAvail?.teachers || []).map((t) => (
+                  <option
+                    key={t.teacherId}
+                    value={String(t.teacherId)}
+                    disabled={!t.isAvailable}
+                  >
+                    {t.isAvailable
+                      ? `🟢 ${t.fullName} (Rảnh · ${t.weeklyTestsCount} bài tuần này)`
+                      : `🔴 ${t.fullName} — ${t.conflictReason}`}
+                  </option>
+                ))}
+              </select>
+
+              {examinerAvail?.allBusy && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    background: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    color: '#92400e',
+                    fontSize: '12px',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+                    Toàn bộ giảng viên đang bận dạy vào ca {timeSlot} ngày {testDate}.
+                  </div>
+                  <div>
+                    Bạn có thể giữ nguyên để <strong>Giáo vụ trực tiếp tổ chức / phân công sau</strong>
+                    {!lockShift && examinerAvail.suggestedSlots.length > 0
+                      ? ', hoặc bấm chọn nhanh khung giờ còn GV rảnh:'
+                      : '.'}
+                  </div>
+                  {!lockShift && examinerAvail.suggestedSlots.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                      {examinerAvail.suggestedSlots.map((slot) => (
+                        <button
+                          key={`${slot.date}-${slot.timeSlot}`}
+                          type="button"
+                          onClick={() => {
+                            setTestDate(slot.date);
+                            setTimeSlot(slot.timeSlot);
+                          }}
+                          style={{
+                            padding: '4px 9px',
+                            borderRadius: '6px',
+                            border: '1px solid #f59e0b',
+                            background: '#ffffff',
+                            color: '#92400e',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {slot.date.split('-').reverse().join('/')} · {slot.timeSlot} ({slot.availableTeachersCount} GV rảnh)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Live Room Capacity Preview */}

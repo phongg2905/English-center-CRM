@@ -10,6 +10,7 @@ import type {
   LeadSimple,
   RecordScoreDto,
   CourseRecommendation,
+  ExaminerAvailabilityResponse,
 } from '../types/placement-test';
 
 interface ApiResponse<T> {
@@ -264,6 +265,39 @@ export class PlacementTestService {
       );
       return res.data.data;
     });
+  }
+
+  /**
+   * Kiểm tra Giảng viên rảnh/bận cho 1 ca thi cụ thể (chống trùng lịch dạy) + gợi ý ca thay thế
+   */
+  static async getAvailableExaminers(
+    date: string,
+    timeSlot: string,
+    room?: string,
+    excludeTestId?: number
+  ): Promise<ExaminerAvailabilityResponse> {
+    const params = new URLSearchParams({ date, timeSlot });
+    if (room) params.append('room', room);
+    if (excludeTestId) params.append('excludeTestId', excludeTestId.toString());
+    const res = await apiClient.get<ApiResponse<ExaminerAvailabilityResponse>>(
+      `/placement-tests/available-examiners?${params.toString()}`
+    );
+    return res.data.data;
+  }
+
+  /**
+   * Phân công (hoặc chuyển sang Giáo vụ trực tiếp) Giảng viên chấm thi cho 1 thí sinh
+   */
+  static async assignExaminer(
+    testId: number,
+    examinerId: number | null
+  ): Promise<PlacementTestWithDetails> {
+    const res = await apiClient.patch<ApiResponse<PlacementTestWithDetails>>(
+      `/placement-tests/${testId}/examiner`,
+      { examinerId }
+    );
+    dataCache.invalidateMany(['tests', 'leads', 'analytics', 'audit-logs']);
+    return res.data.data;
   }
 
   static invalidateCache(): void {

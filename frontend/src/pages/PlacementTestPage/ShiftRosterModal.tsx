@@ -16,9 +16,11 @@ import {
   UserPlus,
   Award,
   GraduationCap,
+  UserCheck,
 } from 'lucide-react';
 import { PlacementTestService } from '../../services/placement-test.service';
 import { ScoringModal } from './ScoringModal';
+import { AssignExaminerModal } from './AssignExaminerModal';
 import { useAuth } from '../../hooks/useAuth';
 import { hasRequiredRole, ACTION_PERMISSIONS } from '../../config/rbac.config';
 import type { PlacementTestWithDetails, AttendanceStatus } from '../../types/placement-test';
@@ -47,6 +49,9 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
   const { user } = useAuth();
   const navigate = useNavigate();
   const canScore = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_SCORE);
+  const canBookTest = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_BOOK);
+  const canAssignExaminer = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_ASSIGN_EXAMINER);
+  const canDeleteCandidate = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_DELETE_CANDIDATE);
   const canEnroll = hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_STUDENT);
   const canCancelShift = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_CANCEL_SHIFT);
 
@@ -55,6 +60,7 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
   const [isDeletingShift, setIsDeletingShift] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [scoringTest, setScoringTest] = useState<PlacementTestWithDetails | null>(null);
+  const [assigningTest, setAssigningTest] = useState<PlacementTestWithDetails | null>(null);
 
   // Lock background scroll when modal is open
   useEffect(() => {
@@ -268,30 +274,32 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            <button
-              type="button"
-              className="pt-btn-primary"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 14px',
-                fontSize: '13px',
-                fontWeight: 600,
-                borderRadius: '8px',
-                background: 'linear-gradient(135deg, #4f46e5, #2563eb)',
-                color: '#fff',
-                border: 'none',
-                cursor: 'pointer',
-                boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
-              }}
-              onClick={() => onAddCandidateToShift(shiftInfo)}
-              title="Thêm thí sinh vào ca thi này"
-            >
-              <UserPlus size={15} /> Thêm Thí Sinh
-            </button>
+            {canBookTest && (
+              <button
+                type="button"
+                className="pt-btn-primary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  borderRadius: '8px',
+                  background: 'linear-gradient(135deg, #4f46e5, #2563eb)',
+                  color: '#fff',
+                  border: 'none',
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+                onClick={() => onAddCandidateToShift(shiftInfo)}
+                title="Thêm thí sinh vào ca thi này"
+              >
+                <UserPlus size={15} /> Thêm Thí Sinh
+              </button>
+            )}
 
             {canCancelShift && (
               <button
@@ -393,6 +401,7 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
                   <tr>
                     <th>Thí Sinh / Học Viên</th>
                     <th>Loại Bài Thi</th>
+                    <th>Giảng Viên Test</th>
                     <th>Tư Vấn Viên</th>
                     <th>Trạng Thái</th>
                     <th>Kết Quả / Gợi Ý</th>
@@ -427,6 +436,38 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
 
                         {/* Loại bài thi */}
                         <td>{getTestTypeBadge(item.testType)}</td>
+
+                        {/* Giảng viên phụ trách test */}
+                        <td>
+                          {canAssignExaminer ? (
+                            <button
+                              type="button"
+                              onClick={() => setAssigningTest(item)}
+                              title="Phân công / đổi giảng viên chấm thi"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '3px 8px',
+                                borderRadius: '6px',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                background: item.examinerName ? '#eef2ff' : '#fffbeb',
+                                color: item.examinerName ? '#3730a3' : '#b45309',
+                                border: `1px solid ${item.examinerName ? '#c7d2fe' : '#fde68a'}`,
+                              }}
+                            >
+                              <UserCheck size={11} />
+                              <span>{item.examinerName || 'Phân công GV'}</span>
+                            </button>
+                          ) : (
+                            <span style={{ fontSize: '12px', color: item.examinerName ? '#334155' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                              {item.examinerName || 'Giáo vụ phụ trách'}
+                            </span>
+                          )}
+                        </td>
 
                         {/* Tư vấn viên */}
                         <td>
@@ -573,21 +614,23 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
                               </button>
                             )}
 
-                            <button
-                              type="button"
-                              className="pt-btn-touch"
-                              style={{
-                                background: '#fef2f2',
-                                color: '#dc2626',
-                                border: '1px solid #fecaca',
-                                marginLeft: '4px',
-                              }}
-                              onClick={() => handleDeleteCandidate(item.id, item.leadFullName || `Thí sinh #${item.leadId}`)}
-                              disabled={isUpdating || deletingId === item.id}
-                              title="Xóa thí sinh khỏi ca thi (giải phóng chỗ)"
-                            >
-                              <Trash2 size={13} />
-                            </button>
+                            {canDeleteCandidate && (
+                              <button
+                                type="button"
+                                className="pt-btn-touch"
+                                style={{
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  border: '1px solid #fecaca',
+                                  marginLeft: '4px',
+                                }}
+                                onClick={() => handleDeleteCandidate(item.id, item.leadFullName || `Thí sinh #${item.leadId}`)}
+                                disabled={isUpdating || deletingId === item.id}
+                                title="Xóa thí sinh khỏi ca thi (giải phóng chỗ)"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -627,6 +670,19 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
           onScoreSaved={() => {
             onAttendanceChanged();
             setScoringTest(null);
+          }}
+        />
+      )}
+
+      {assigningTest && (
+        <AssignExaminerModal
+          isOpen={Boolean(assigningTest)}
+          test={assigningTest}
+          onClose={() => setAssigningTest(null)}
+          onAssigned={() => {
+            setFeedbackMsg({ text: '✓ Đã cập nhật phân công giảng viên chấm thi thành công!' });
+            setTimeout(() => setFeedbackMsg(null), 3000);
+            onAttendanceChanged();
           }}
         />
       )}
