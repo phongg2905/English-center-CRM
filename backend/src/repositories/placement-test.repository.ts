@@ -50,6 +50,15 @@ export class PlacementTestRepository {
     const params: any[] = [];
     let paramIndex = 1;
 
+    if (filters.leadId) {
+      conditions.push(`pt.lead_id = ${paramIndex++}`);
+      params.push(filters.leadId);
+    }
+    if (filters.assignedSalesId) {
+      conditions.push(`l.assigned_sales_id = ${paramIndex++}`);
+      params.push(filters.assignedSalesId);
+    }
+
     if (filters.date) {
       conditions.push(`pt.test_date = $${paramIndex++}`);
       params.push(filters.date);
@@ -151,7 +160,7 @@ export class PlacementTestRepository {
       LEFT JOIN users ex ON pt.examiner_id = ex.id
       LEFT JOIN courses c ON pt.suggested_course_id = c.id
       ${whereClause}
-      ORDER BY ${sortColumn} ${sortDirection}, pt.time_slot ASC
+      ORDER BY ${sortColumn} ${sortDirection}, pt.time_slot ASC, pt.id ASC
       LIMIT $${paramIndex++} OFFSET $${paramIndex++}
     `;
 

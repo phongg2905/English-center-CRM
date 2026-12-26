@@ -30,6 +30,8 @@ export class LeadController {
           sourceChannel: sourceChannel as LeadSourceChannel | undefined,
           assignedSalesId: assignedSalesId ? Number(assignedSalesId) : undefined,
           search: search as string | undefined,
+          startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
+          endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
           page: page ? Number(page) : 1,
           limit: limit ? Number(limit) : 20,
           sortBy: sortBy as 'created_at' | 'updated_at' | 'full_name' | undefined,

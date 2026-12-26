@@ -76,6 +76,8 @@ export class PlacementTestController {
       const userRole = String((req as any).user?.role || '').toUpperCase();
 
       const filters: PlacementTestFilterQuery = {
+        leadId: Number(req.query.leadId) || undefined,
+        assignedSalesId: Number(req.query.assignedSalesId) || undefined,
         date: date as string | undefined,
         startDate: startDate as string | undefined,
         endDate: endDate as string | undefined,

@@ -4,14 +4,18 @@
  * TÁC GIẢ: Long Phạm (@longphm11) - Backend Developer
  */
 
-import { AnalyticsRepository } from '../repositories/analytics.repository.js';
+import { AnalyticsRepository, MARKETING_CHANNELS } from '../repositories/analytics.repository.js';
 import {
   DateRangeFilter,
   FunnelAnalyticsResponse,
   RevenueAnalyticsResponse,
   RevenuePeriod,
+  RevenueReceiptsByPeriodResponse,
   SalesConsultantPerformance,
   MarketingChannelROI,
+  MarketingChannelROISummary,
+  MarketingCostItem,
+  UpsertMarketingCostInput,
   CapacityAnalyticsResponse,
   ExecutiveOverviewResponse,
   ExportFilterQuery,
@@ -42,6 +46,36 @@ export class AnalyticsService {
   }
 
   /**
+   * Lấy danh sách biên lai thanh toán chi tiết của một chu kỳ doanh thu (drilldown từ cột biểu đồ)
+   */
+  static async getRevenueReceiptsByPeriod(filter: DateRangeFilter & {
+    period?: RevenuePeriod;
+    periodLabel?: string;
+    paymentMethod?: string;
+  }): Promise<RevenueReceiptsByPeriodResponse> {
+    this.validateDateRange(filter.startDate, filter.endDate);
+
+    const validPeriods: RevenuePeriod[] = ['day', 'week', 'month', 'quarter', 'year'];
+    const period: RevenuePeriod = filter.period || 'month';
+    if (!validPeriods.includes(period)) {
+      throw new AppError(
+        `Chu kỳ '${period}' không hợp lệ. Chỉ chấp nhận: ${validPeriods.join(', ')}`,
+        400
+      );
+    }
+
+    const periodLabel = filter.periodLabel ? String(filter.periodLabel).trim() : undefined;
+
+    return AnalyticsRepository.getRevenueReceiptsByPeriod({
+      startDate: filter.startDate,
+      endDate: filter.endDate,
+      paymentMethod: filter.paymentMethod,
+      period,
+      periodLabel: periodLabel || undefined,
+    });
+  }
+
+  /**
    * Lấy bảng xếp hạng hiệu suất tư vấn viên
    */
   static async getLeaderboard(filter: DateRangeFilter & {
@@ -57,6 +91,84 @@ export class AnalyticsService {
   static async getChannelROI(filter: DateRangeFilter): Promise<MarketingChannelROI[]> {
     this.validateDateRange(filter.startDate, filter.endDate);
     return AnalyticsRepository.getMarketingChannelROI(filter);
+  }
+
+  /**
+   * Tính các chỉ số tổng hợp cho báo cáo Hiệu quả & ROI kênh Marketing
+   * (ROI/CPL/CAC tổng chỉ tính trên 5 kênh Marketing, tách riêng nhóm học viên DIRECT)
+   */
+  static buildChannelROISummary(channels: MarketingChannelROI[]): MarketingChannelROISummary {
+    const marketingChannels = channels.filter((c) => !c.isDirect);
+    const directChannel = channels.find((c) => c.isDirect);
+
+    const marketingLeads = marketingChannels.reduce((sum, c) => sum + c.totalLeads, 0);
+    const marketingEnrolled = marketingChannels.reduce((sum, c) => sum + c.enrolledCount, 0);
+    const marketingRevenue = marketingChannels.reduce((sum, c) => sum + c.totalRevenue, 0);
+    const totalCost = marketingChannels.reduce((sum, c) => sum + c.totalCost, 0);
+    const directEnrolled = directChannel?.enrolledCount || 0;
+    const directRevenue = directChannel?.totalRevenue || 0;
+    const totalRevenue = marketingRevenue + directRevenue;
+    const netProfit = marketingRevenue - totalCost;
+
+    return {
+      marketingLeads,
+      marketingEnrolled,
+      marketingRevenue,
+      directEnrolled,
+      directRevenue,
+      totalRevenue,
+      totalCost,
+      netProfit,
+      overallRoiPercentage:
+        totalCost > 0 ? Number((((marketingRevenue - totalCost) / totalCost) * 100).toFixed(1)) : null,
+      overallCpl: totalCost > 0 && marketingLeads > 0 ? Math.round(totalCost / marketingLeads) : null,
+      overallCac: totalCost > 0 && marketingEnrolled > 0 ? Math.round(totalCost / marketingEnrolled) : null,
+      hasCostData: totalCost > 0,
+    };
+  }
+
+  /**
+   * Lấy chi phí marketing theo từng kênh của một tháng (YYYY-MM)
+   */
+  static async getMarketingCosts(periodMonth?: string): Promise<MarketingCostItem[]> {
+    const targetMonth = periodMonth || this.getCurrentVietnamMonth();
+    this.validatePeriodMonth(targetMonth);
+    return AnalyticsRepository.getMarketingCosts(targetMonth);
+  }
+
+  /**
+   * Lưu / cập nhật chi phí marketing theo từng kênh của một tháng
+   */
+  static async saveMarketingCosts(
+    periodMonth: string,
+    items: UpsertMarketingCostInput[],
+    updatedBy: number | null
+  ): Promise<MarketingCostItem[]> {
+    this.validatePeriodMonth(periodMonth);
+
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new AppError('Danh sách chi phí marketing không được để trống', 400);
+    }
+
+    const sanitized: UpsertMarketingCostInput[] = items.map((item) => {
+      if (!item || !MARKETING_CHANNELS.includes(item.channel)) {
+        throw new AppError(
+          `Kênh marketing '${item?.channel}' không hợp lệ. Chỉ chấp nhận: ${MARKETING_CHANNELS.join(', ')}`,
+          400
+        );
+      }
+      const amount = Number(item.amount);
+      if (!Number.isFinite(amount) || amount < 0) {
+        throw new AppError(`Chi phí của kênh ${item.channel} phải là số không âm hợp lệ`, 400);
+      }
+      return {
+        channel: item.channel,
+        amount: Math.round(amount * 100) / 100,
+        notes: typeof item.notes === 'string' ? item.notes.slice(0, 500) : undefined,
+      };
+    });
+
+    return AnalyticsRepository.upsertMarketingCosts(periodMonth, sanitized, updatedBy);
   }
 
   /**
@@ -126,6 +238,29 @@ export class AnalyticsService {
 
     // Ký tự \uFEFF là UTF-8 Byte Order Mark giúp Microsoft Excel tự động nhận diện tiếng Việt có dấu
     return '\uFEFF' + [headerRow, ...dataRows].join('\r\n');
+  }
+
+  /**
+   * Helper: Kiểm tra định dạng tháng YYYY-MM
+   */
+  private static validatePeriodMonth(periodMonth: string): void {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodMonth)) {
+      throw new AppError('Kỳ tháng (periodMonth) phải đúng định dạng YYYY-MM (ví dụ: 2026-12)', 400);
+    }
+  }
+
+  /**
+   * Helper: Lấy tháng hiện tại theo múi giờ Việt Nam (Asia/Ho_Chi_Minh)
+   */
+  private static getCurrentVietnamMonth(): string {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(new Date());
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    return `${year}-${month}`;
   }
 
   /**

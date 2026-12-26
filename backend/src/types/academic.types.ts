@@ -157,6 +157,91 @@ export interface UpdateStudentProfileDto {
   emergencyContactPhone?: string | null;
 }
 
+export type EnrollmentRequestStatus =
+  | 'PENDING_APPROVAL'
+  | 'AWAITING_PLACEMENT'
+  | 'APPROVED'
+  | 'REJECTED';
+
+export interface EnrollmentRequestWithDetails {
+  id: number;
+  studentId: number;
+  studentCode: string;
+  studentName: string;
+  studentPhone: string;
+  studentEmail: string | null;
+  leadId: number | null;
+  desiredCourseId: number | null;
+  desiredCourseCode: string | null;
+  desiredCourseName: string | null;
+  requestedClassId: number | null;
+  requestedClassCode: string | null;
+  requestedClassName: string | null;
+  requestedClassCurrentEnrolled: number | null;
+  requestedClassMaxCapacity: number | null;
+  requestedClassStatus: ClassStatus | null;
+  consultantId: number | null;
+  consultantName: string | null;
+  originalTuition: number;
+  discountAmount: number;
+  finalAmount: number;
+  depositAmount: number;
+  depositPaymentMethod: PaymentMethod | null;
+  depositTransactionRef: string | null;
+  depositReceiverId: number | null;
+  depositReceiverName: string | null;
+  depositPaidAt: string | null;
+  status: EnrollmentRequestStatus;
+  notes: string | null;
+  rejectionReason: string | null;
+  reviewedBy: number | null;
+  reviewerName: string | null;
+  reviewedAt: string | null;
+  approvedEnrollmentId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnrollmentRequestSummary {
+  pendingApprovalCount: number;
+  awaitingPlacementCount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  totalOpenCount: number;
+  totalPendingDeposit: number;
+}
+
+export interface CreateEnrollmentRequestDto {
+  leadId?: number;
+  studentId?: number;
+  desiredCourseId?: number | null;
+  requestedClassId?: number | null;
+  discountAmount?: number;
+  depositAmount?: number;
+  depositPaymentMethod?: PaymentMethod | null;
+  depositTransactionRef?: string | null;
+  notes?: string;
+  candidateInfo?: {
+    fullName: string;
+    phoneNumber: string;
+    email?: string;
+    dateOfBirth?: string;
+    address?: string;
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+  };
+}
+
+export interface ApproveEnrollmentRequestDto {
+  classId?: number;
+  discountAmount?: number;
+  notes?: string;
+}
+
+export interface RejectEnrollmentRequestDto {
+  reason: string;
+}
+
 export interface TransferClassDto {
   newClassId: number;
   reason?: string;

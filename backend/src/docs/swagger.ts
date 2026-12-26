@@ -851,6 +851,25 @@ Tài liệu hóa chi tiết phân hệ Authentication & RBAC (Task [BE-02]) và 
         },
       },
     },
+    '/api/analytics/revenue/receipts': {
+      get: {
+        tags: ['Analytics & Reporting (UC-04)'],
+        summary: 'Lấy danh sách biên lai chi tiết khi nhấn vào một cột trong biểu đồ doanh thu (chỉ ADMIN)',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'period', in: 'query', schema: { type: 'string', enum: ['day', 'week', 'month', 'quarter', 'year'], default: 'month' } },
+          { name: 'periodLabel', in: 'query', required: false, schema: { type: 'string', example: '2026-11' } },
+          { name: 'startDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'endDate', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'paymentMethod', in: 'query', schema: { type: 'string', enum: ['CASH', 'BANK_TRANSFER'] } },
+        ],
+        responses: {
+          200: { description: 'Lấy danh sách biên lai theo kỳ thành công' },
+          400: { description: 'Thiếu hoặc sai tham số period/periodLabel' },
+          403: { description: 'Chỉ ADMIN có quyền xem chi tiết biên lai doanh thu' },
+        },
+      },
+    },
     '/api/analytics/sales-leaderboard': {
       get: {
         tags: ['Analytics & Reporting (UC-04)'],
@@ -870,15 +889,66 @@ Tài liệu hóa chi tiết phân hệ Authentication & RBAC (Task [BE-02]) và 
     '/api/analytics/channel-roi': {
       get: {
         tags: ['Analytics & Reporting (UC-04)'],
-        summary: 'Thống kê hiệu quả và tỷ trọng doanh thu từng kênh Marketing',
+        summary: 'Thống kê hiệu quả & ROI thật từng kênh Marketing (kèm nhóm học viên DIRECT)',
         security: [{ BearerAuth: [] }],
         parameters: [
           { name: 'startDate', in: 'query', schema: { type: 'string', format: 'date' } },
           { name: 'endDate', in: 'query', schema: { type: 'string', format: 'date' } },
         ],
         responses: {
-          200: { description: 'Lấy báo cáo hiệu quả kênh Marketing thành công' },
+          200: { description: 'Lấy báo cáo hiệu quả & ROI kênh Marketing thành công (kèm meta.summary)' },
           401: { description: 'Chưa xác thực Bearer token' },
+        },
+      },
+    },
+    '/api/analytics/marketing-costs': {
+      get: {
+        tags: ['Analytics & Reporting (UC-04)'],
+        summary: 'Lấy chi phí quảng cáo marketing theo từng kênh trong một tháng (YYYY-MM)',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'periodMonth', in: 'query', schema: { type: 'string', example: '2026-12' } },
+        ],
+        responses: {
+          200: { description: 'Lấy chi phí marketing thành công' },
+          400: { description: 'Định dạng periodMonth không hợp lệ' },
+          401: { description: 'Chưa xác thực Bearer token' },
+        },
+      },
+      put: {
+        tags: ['Analytics & Reporting (UC-04)'],
+        summary: 'Cập nhật chi phí quảng cáo theo từng kênh của một tháng (chỉ ADMIN)',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['periodMonth', 'items'],
+                properties: {
+                  periodMonth: { type: 'string', example: '2026-12' },
+                  items: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['channel', 'amount'],
+                      properties: {
+                        channel: { type: 'string', enum: ['FB_ADS', 'WEBSITE', 'HOTLINE', 'WALK_IN', 'REFERRAL'] },
+                        amount: { type: 'number', minimum: 0 },
+                        notes: { type: 'string' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Đã lưu chi phí marketing thành công' },
+          400: { description: 'Dữ liệu không hợp lệ' },
+          403: { description: 'Chỉ ADMIN có quyền cập nhật chi phí marketing' },
         },
       },
     },

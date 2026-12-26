@@ -17,7 +17,11 @@ export class LeadRepository {
   /**
    * Lấy danh sách Lead phân trang kèm bộ lọc đa tiêu chí
    */
-  static async findAll(filter: LeadFilterQuery = {}): Promise<{
+  static async findAll(filter: LeadFilterQuery = {}) {
+    return this.queryLeads(filter, true);
+  }
+
+  private static async queryLeads(filter: LeadFilterQuery, paginate: boolean): Promise<{
     leads: LeadWithDetails[];
     total: number;
     page: number;
@@ -31,6 +35,15 @@ export class LeadRepository {
     const conditions: string[] = [];
     const params: any[] = [];
     let paramIdx = 1;
+
+    if (filter.startDate) {
+      conditions.push(`(l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= ${paramIdx++}::date`);
+      params.push(filter.startDate);
+    }
+    if (filter.endDate) {
+      conditions.push(`(l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= ${paramIdx++}::date`);
+      params.push(filter.endDate);
+    }
 
     if (filter.pipelineStage) {
       conditions.push(`l.pipeline_stage = $${paramIdx++}`);
@@ -84,11 +97,11 @@ export class LeadRepository {
         GROUP BY lead_id
       ) il ON il.lead_id = l.id
       ${whereClause}
-      ORDER BY ${sortCol} ${sortOrder}
-      LIMIT $${paramIdx++} OFFSET $${paramIdx++};
+      ORDER BY ${sortCol} ${sortOrder}, l.id ASC
+      ${paginate ? `LIMIT $${paramIdx++} OFFSET $${paramIdx++}` : ''};
     `;
 
-    params.push(limit, offset);
+    if (paginate) params.push(limit, offset);
     const res = await query(sql, params);
 
     const total = res.rows.length > 0 ? Number(res.rows[0].total_count) : 0;
@@ -124,12 +137,7 @@ export class LeadRepository {
    * Lấy cấu trúc bảng Kanban phân bổ theo 5 giai đoạn phễu
    */
   static async findKanban(assignedSalesId?: number): Promise<KanbanBoardResponse> {
-    const filter: LeadFilterQuery = { limit: 1000 };
-    if (assignedSalesId) {
-      filter.assignedSalesId = assignedSalesId;
-    }
-
-    const { leads } = await this.findAll(filter);
+    const { leads } = await this.queryLeads({ assignedSalesId }, false);
 
     const kanban: KanbanBoardResponse = {
       NEW: [],

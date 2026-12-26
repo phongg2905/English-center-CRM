@@ -47,6 +47,17 @@ router.get(
 );
 
 /**
+ * @route GET /api/analytics/revenue/receipts
+ * @desc  Danh sách biên lai chi tiết thuộc một cột/mốc thời gian của biểu đồ doanh thu
+ * @access ADMIN (Dữ liệu tài chính nhạy cảm - chỉ Quản lý trung tâm)
+ */
+router.get(
+  '/revenue/receipts',
+  authorizeRoles('ADMIN'),
+  AnalyticsController.getRevenueReceiptsByPeriod
+);
+
+/**
  * @route GET /api/analytics/sales-leaderboard
  * @desc  Bảng xếp hạng hiệu suất tư vấn viên (Số lead chốt & doanh số đem về)
  * @access ADMIN, SALES (Chứa doanh số - Giáo vụ không có quyền xem)
@@ -66,6 +77,28 @@ router.get(
   '/channel-roi',
   authorizeRoles('ADMIN', 'SALES'),
   AnalyticsController.getChannelROI
+);
+
+/**
+ * @route GET /api/analytics/marketing-costs
+ * @desc  Lấy chi phí marketing theo từng kênh trong một tháng (YYYY-MM)
+ * @access ADMIN, SALES
+ */
+router.get(
+  '/marketing-costs',
+  authorizeRoles('ADMIN', 'SALES'),
+  AnalyticsController.getMarketingCosts
+);
+
+/**
+ * @route PUT /api/analytics/marketing-costs
+ * @desc  Cập nhật chi phí marketing theo từng kênh của một tháng (chỉ Quản lý trung tâm)
+ * @access ADMIN
+ */
+router.put(
+  '/marketing-costs',
+  authorizeRoles('ADMIN'),
+  AnalyticsController.saveMarketingCosts
 );
 
 /**

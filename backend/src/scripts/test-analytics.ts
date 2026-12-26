@@ -75,9 +75,13 @@ async function runAnalyticsDiagnostics(): Promise<void> {
     // 5. Kiểm thử Hiệu quả Kênh Marketing (Channel ROI)
     logger.info('\n--- 5. Kiểm thử Hiệu quả Kênh Marketing (Channel ROI) ---');
     const channels = await AnalyticsService.getChannelROI({});
-    logger.info(`   ✅ Thống kê ${channels.length} kênh tiếp cận tuyển sinh:`);
+    logger.info(`   ✅ Thống kê ${channels.length} kênh tiếp cận tuyển sinh (gồm cả DIRECT nếu có):`);
     for (const ch of channels) {
-      logger.info(`      • ${ch.channelName.padEnd(30, ' ')}: ${ch.totalLeads} Lead (${ch.percentageOfLeads}%) ➔ ${ch.enrolledCount} Chốt (${ch.conversionRate}%) ➔ Doanh thu: ${ch.totalRevenue.toLocaleString('vi-VN')} VND`);
+      const convText = ch.conversionRate !== null ? `${ch.conversionRate}%` : '—';
+      const roiText = ch.roiPercentage !== null ? `${ch.roiPercentage}%` : 'Chưa nhập chi phí';
+      logger.info(
+        `      • ${ch.channelName.padEnd(36, ' ')}: ${ch.totalLeads} Lead (${ch.percentageOfLeads}%) ➔ ${ch.enrolledCount} HV (${convText}) | Chi phí: ${ch.totalCost.toLocaleString('vi-VN')} | Doanh thu: ${ch.totalRevenue.toLocaleString('vi-VN')} | ROI: ${roiText}`
+      );
     }
 
     // 6. Kiểm thử Tỷ lệ lấp đầy phòng học (Class Capacity & Occupancy)

@@ -4,7 +4,7 @@
  * TÁC GIẢ: Long Phạm (@longphm11) - Backend Developer
  */
 
-import { query, isDbAvailable } from '../database/pool.js';
+import { query, isDbAvailable, withTransaction } from '../database/pool.js';
 import {
   DateRangeFilter,
   FunnelAnalyticsResponse,
@@ -15,8 +15,13 @@ import {
   RevenuePeriodStat,
   RevenueByMethodStat,
   RevenueByCourseStat,
+  RevenueReceiptItem,
+  RevenueReceiptsByPeriodResponse,
   SalesConsultantPerformance,
+  MarketingChannelCode,
   MarketingChannelROI,
+  MarketingCostItem,
+  UpsertMarketingCostInput,
   CapacityAnalyticsResponse,
   ClassOccupancyStat,
   ExecutiveOverviewResponse,
@@ -32,12 +37,21 @@ const STAGE_NAME_MAP: Record<string, string> = {
   LOST: 'Thất bại / Hủy chăm sóc',
 };
 
+export const MARKETING_CHANNELS: MarketingChannelCode[] = [
+  'FB_ADS',
+  'WEBSITE',
+  'HOTLINE',
+  'WALK_IN',
+  'REFERRAL',
+];
+
 const CHANNEL_NAME_MAP: Record<string, string> = {
   FB_ADS: 'Facebook Ads',
   WEBSITE: 'Website Trực tuyến',
   HOTLINE: 'Hotline Trung tâm',
   WALK_IN: 'Khách đến trực tiếp (Walk-in)',
   REFERRAL: 'Học viên / Bạn bè giới thiệu',
+  DIRECT: 'Học viên trực tiếp (Chưa gắn Lead)',
 };
 
 const METHOD_NAME_MAP: Record<string, string> = {
@@ -60,11 +74,11 @@ export class AnalyticsRepository {
         let paramIndex = 1;
 
         if (filter.startDate) {
-          conditions.push(`created_at >= $${paramIndex++}`);
+          conditions.push(`(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $${paramIndex++}::date`);
           params.push(filter.startDate);
         }
         if (filter.endDate) {
-          conditions.push(`created_at <= $${paramIndex++}`);
+          conditions.push(`(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $${paramIndex++}::date`);
           params.push(filter.endDate);
         }
         if (filter.sourceChannel) {
@@ -192,6 +206,58 @@ export class AnalyticsRepository {
   }
 
   /**
+   * Helper: Biểu thức SQL gom nhóm chu kỳ doanh thu theo múi giờ Việt Nam (dùng chung cho biểu đồ & drilldown)
+   */
+  private static getRevenuePeriodExpr(period: RevenuePeriod, col = 'paid_at'): string {
+    const localTs = `(${col} AT TIME ZONE 'Asia/Ho_Chi_Minh')`;
+    if (period === 'day') {
+      return `TO_CHAR(${localTs}, 'YYYY-MM-DD')`;
+    }
+    if (period === 'week') {
+      return `TO_CHAR(DATE_TRUNC('week', ${localTs}), 'YYYY-"W"IW')`;
+    }
+    if (period === 'quarter') {
+      return `'Q' || TO_CHAR(${localTs}, 'Q-YYYY')`;
+    }
+    if (period === 'year') {
+      return `TO_CHAR(${localTs}, 'YYYY')`;
+    }
+    return `TO_CHAR(${localTs}, 'YYYY-MM')`;
+  }
+
+  /**
+   * Helper: Xây dựng WHERE clause an toàn múi giờ cho các truy vấn payment_receipts
+   */
+  private static buildRevenueFilter(
+    filter: DateRangeFilter & { paymentMethod?: string },
+    colPrefix = ''
+  ): { whereClause: string; params: any[] } {
+    const paidAtCol = `${colPrefix}paid_at`;
+    const methodCol = `${colPrefix}payment_method`;
+    const conditions: string[] = ['1=1'];
+    const params: any[] = [];
+    let paramIndex = 1;
+
+    if (filter.startDate) {
+      conditions.push(`(${paidAtCol} AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $${paramIndex++}::date`);
+      params.push(filter.startDate);
+    }
+    if (filter.endDate) {
+      conditions.push(`(${paidAtCol} AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $${paramIndex++}::date`);
+      params.push(filter.endDate);
+    }
+    if (filter.paymentMethod) {
+      conditions.push(`${methodCol} = $${paramIndex++}`);
+      params.push(filter.paymentMethod);
+    }
+
+    return {
+      whereClause: conditions.join(' AND '),
+      params,
+    };
+  }
+
+  /**
    * 2. Báo cáo doanh thu thực thu theo tuần/tháng/quý (Revenue Analytics)
    */
   static async getRevenueAnalytics(filter: DateRangeFilter & {
@@ -200,26 +266,9 @@ export class AnalyticsRepository {
   }): Promise<RevenueAnalyticsResponse> {
     const period = filter.period || 'month';
 
-    if (isDbAvailable()) {
-      try {
-        const conditions: string[] = ['1=1'];
-        const params: any[] = [];
-        let paramIndex = 1;
-
-        if (filter.startDate) {
-          conditions.push(`paid_at >= $${paramIndex++}`);
-          params.push(filter.startDate);
-        }
-        if (filter.endDate) {
-          conditions.push(`paid_at <= $${paramIndex++}`);
-          params.push(filter.endDate);
-        }
-        if (filter.paymentMethod) {
-          conditions.push(`payment_method = $${paramIndex++}`);
-          params.push(filter.paymentMethod);
-        }
-
-        const whereClause = conditions.join(' AND ');
+    try {
+      const { whereClause, params } = this.buildRevenueFilter(filter);
+      const { whereClause: prWhereClause } = this.buildRevenueFilter(filter, 'pr.');
 
         // Tổng doanh thu & số giao dịch
         const summarySql = `
@@ -236,16 +285,7 @@ export class AnalyticsRepository {
         const averageOrderValue = Number(Number(summaryRes.rows[0]?.avg_order_value || 0).toFixed(0));
 
         // Phân rã theo khoảng thời gian (day, week, month, quarter, year)
-        let dateTruncFormat = "TO_CHAR(paid_at, 'YYYY-MM')";
-        if (period === 'day') {
-          dateTruncFormat = "TO_CHAR(paid_at, 'YYYY-MM-DD')";
-        } else if (period === 'week') {
-          dateTruncFormat = "TO_CHAR(DATE_TRUNC('week', paid_at), 'YYYY-\"W\"IW')";
-        } else if (period === 'quarter') {
-          dateTruncFormat = "'Q' || TO_CHAR(paid_at, 'Q-YYYY')";
-        } else if (period === 'year') {
-          dateTruncFormat = "TO_CHAR(paid_at, 'YYYY')";
-        }
+        const dateTruncFormat = this.getRevenuePeriodExpr(period, 'paid_at');
 
         const periodSql = `
           SELECT 
@@ -301,7 +341,7 @@ export class AnalyticsRepository {
           JOIN enrollments e ON pr.enrollment_id = e.id
           JOIN classes cl ON e.class_id = cl.id
           JOIN courses c ON cl.course_id = c.id
-          WHERE ${whereClause.replace(/paid_at/g, 'pr.paid_at')}
+          WHERE ${prWhereClause}
           GROUP BY c.id, c.course_code, c.course_name
           ORDER BY revenue DESC;
         `;
@@ -324,29 +364,101 @@ export class AnalyticsRepository {
           byPaymentMethod,
           byCourse,
         };
-      } catch (err: any) {
-        logger.error('Lỗi khi truy vấn Revenue Analytics:', err.message);
-      }
+    } catch (err: any) {
+      logger.error('Lỗi khi truy vấn Revenue Analytics:', err.message);
+      throw err;
+    }
+  }
+
+  /**
+   * 2b. Lấy danh sách biên lai thanh toán chi tiết (theo cột/chu kỳ, phương thức hoặc toàn bộ trong khoảng lọc)
+   */
+  static async getRevenueReceiptsByPeriod(filter: DateRangeFilter & {
+    period: RevenuePeriod;
+    periodLabel?: string;
+    paymentMethod?: string;
+  }): Promise<RevenueReceiptsByPeriodResponse> {
+    const period = filter.period || 'month';
+    const { whereClause, params } = this.buildRevenueFilter(filter, 'pr.');
+    const extraConditions: string[] = [];
+    const queryParams = [...params];
+
+    if (filter.periodLabel) {
+      const periodExpr = this.getRevenuePeriodExpr(period, 'pr.paid_at');
+      queryParams.push(filter.periodLabel);
+      extraConditions.push(`AND ${periodExpr} = $${queryParams.length}`);
     }
 
-    // Mock fallback
-    return {
-      totalRevenue: 25500000,
-      totalTransactions: 3,
-      averageOrderValue: 8500000,
-      period,
-      periods: [
-        { period: '2026-10', revenue: 25500000, transactionCount: 3 },
-      ],
-      byPaymentMethod: [
-        { paymentMethod: 'BANK_TRANSFER', methodName: 'Chuyển khoản Ngân hàng', amount: 20000000, transactionCount: 2, percentage: 78.4 },
-        { paymentMethod: 'CASH', methodName: 'Tiền mặt tại Quầy', amount: 5500000, transactionCount: 1, percentage: 21.6 },
-      ],
-      byCourse: [
-        { courseId: 2, courseCode: 'IELTS-FIGHT', courseName: 'IELTS Bứt phá (Target 6.5)', revenue: 17000000, studentCount: 2 },
-        { courseId: 1, courseCode: 'IELTS-FOUND', courseName: 'IELTS Nền tảng (Foundation)', revenue: 8500000, studentCount: 1 },
-      ],
-    };
+    const sql = `
+      SELECT
+        pr.id,
+        pr.receipt_code,
+        pr.amount,
+        pr.payment_method,
+        pr.transaction_reference,
+        pr.paid_at,
+        pr.notes,
+        s.id AS student_id,
+        s.student_code,
+        s.full_name AS student_name,
+        s.phone_number AS student_phone,
+        COALESCE(l.source_channel, 'DIRECT') AS source_channel,
+        cl.class_code,
+        cl.class_name,
+        c.course_code,
+        c.course_name,
+        u.full_name AS receiver_name,
+        cons.full_name AS consultant_name
+      FROM payment_receipts pr
+      JOIN enrollments e ON pr.enrollment_id = e.id
+      JOIN students s ON e.student_id = s.id
+      JOIN classes cl ON e.class_id = cl.id
+      JOIN courses c ON cl.course_id = c.id
+      LEFT JOIN leads l ON l.id = s.lead_id
+      LEFT JOIN users u ON u.id = pr.receiver_id
+      LEFT JOIN users cons ON cons.id = e.consultant_id
+      WHERE ${whereClause}
+        ${extraConditions.join(' ')}
+      ORDER BY pr.paid_at DESC, pr.id DESC;
+    `;
+
+    try {
+      const res = await query(sql, queryParams);
+      const receipts: RevenueReceiptItem[] = res.rows.map((row) => ({
+        id: row.id,
+        receiptCode: row.receipt_code,
+        amount: Number(row.amount || 0),
+        paymentMethod: row.payment_method,
+        methodName: METHOD_NAME_MAP[row.payment_method] || row.payment_method,
+        transactionReference: row.transaction_reference || null,
+        paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : '',
+        notes: row.notes || null,
+        studentId: row.student_id,
+        studentCode: row.student_code,
+        studentName: row.student_name,
+        studentPhone: row.student_phone,
+        sourceChannel: row.source_channel || 'DIRECT',
+        classCode: row.class_code,
+        className: row.class_name,
+        courseCode: row.course_code,
+        courseName: row.course_name,
+        receiverName: row.receiver_name || null,
+        consultantName: row.consultant_name || null,
+      }));
+
+      const totalAmount = receipts.reduce((sum, r) => sum + r.amount, 0);
+
+      return {
+        period,
+        periodLabel: filter.periodLabel || 'ALL',
+        totalAmount,
+        transactionCount: receipts.length,
+        receipts,
+      };
+    } catch (err: any) {
+      logger.error('Lỗi khi truy vấn chi tiết biên lai theo kỳ:', err.message);
+      throw err;
+    }
   }
 
   /**
@@ -362,11 +474,11 @@ export class AnalyticsRepository {
         let paramIndex = 1;
 
         if (filter.startDate) {
-          conditions.push(`l.created_at >= $${paramIndex++}`);
+          conditions.push(`(l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $${paramIndex++}::date`);
           params.push(filter.startDate);
         }
         if (filter.endDate) {
-          conditions.push(`l.created_at <= $${paramIndex++}`);
+          conditions.push(`(l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $${paramIndex++}::date`);
           params.push(filter.endDate);
         }
 
@@ -377,9 +489,9 @@ export class AnalyticsRepository {
             u.id as consultant_id,
             u.full_name as consultant_name,
             u.email as consultant_email,
-            COUNT(l.id) as total_leads_assigned,
-            COUNT(CASE WHEN l.pipeline_stage = 'ENROLLED' THEN 1 END) as leads_enrolled,
-            COUNT(CASE WHEN l.pipeline_stage = 'LOST' THEN 1 END) as leads_lost,
+            COUNT(DISTINCT l.id) as total_leads_assigned,
+            COUNT(DISTINCT l.id) FILTER (WHERE l.pipeline_stage = 'ENROLLED') as leads_enrolled,
+            COUNT(DISTINCT l.id) FILTER (WHERE l.pipeline_stage = 'LOST') as leads_lost,
             COALESCE(
               SUM(
                 CASE WHEN l.pipeline_stage = 'ENROLLED' 
@@ -454,137 +566,221 @@ export class AnalyticsRepository {
   }
 
   /**
-   * 4. Báo cáo hiệu quả từng kênh Marketing (Channel ROI Analytics)
+   * 4. Báo cáo hiệu quả & ROI từng kênh Marketing (Channel ROI Analytics)
+   * - Đủ 5 kênh marketing (kể cả 0 Lead trong kỳ) + nhóm DIRECT (học viên không gắn lead_id)
+   * - Lọc ngày theo múi giờ Việt Nam (Asia/Ho_Chi_Minh), bao trọn ngày endDate
+   * - Ghép chi phí quảng cáo từ bảng marketing_costs để tính ROI, CPL, CAC thật
+   * - Không fallback dữ liệu giả khi lỗi DB
    */
   static async getMarketingChannelROI(filter: DateRangeFilter): Promise<MarketingChannelROI[]> {
-    if (isDbAvailable()) {
-      try {
-        const conditions: string[] = ['1=1'];
-        const params: any[] = [];
-        let paramIndex = 1;
+    const startDate = filter.startDate || null;
+    const endDate = filter.endDate || null;
 
-        if (filter.startDate) {
-          conditions.push(`l.created_at >= $${paramIndex++}`);
-          params.push(filter.startDate);
-        }
-        if (filter.endDate) {
-          conditions.push(`l.created_at <= $${paramIndex++}`);
-          params.push(filter.endDate);
-        }
+    const sql = `
+      WITH all_channels AS (
+        SELECT UNNEST(ARRAY['FB_ADS', 'WEBSITE', 'HOTLINE', 'WALK_IN', 'REFERRAL']) AS source_channel
+      ),
+      channel_leads AS (
+        SELECT
+          l.source_channel,
+          COUNT(*) AS total_leads,
+          COUNT(CASE WHEN l.pipeline_stage = 'ENROLLED' THEN 1 END) AS enrolled_count
+        FROM leads l
+        WHERE ($1::date IS NULL OR (l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $1::date)
+          AND ($2::date IS NULL OR (l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $2::date)
+        GROUP BY l.source_channel
+      ),
+      channel_revenue AS (
+        SELECT
+          l.source_channel,
+          COALESCE(SUM(pr.amount), 0) AS total_revenue
+        FROM leads l
+        JOIN students s ON s.lead_id = l.id
+        JOIN enrollments e ON e.student_id = s.id
+        JOIN payment_receipts pr ON pr.enrollment_id = e.id
+        WHERE ($1::date IS NULL OR (l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $1::date)
+          AND ($2::date IS NULL OR (l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $2::date)
+        GROUP BY l.source_channel
+      ),
+      channel_costs AS (
+        SELECT
+          mc.channel AS source_channel,
+          COALESCE(SUM(mc.amount), 0) AS total_cost
+        FROM marketing_costs mc
+        WHERE ($1::date IS NULL OR mc.period_month >= TO_CHAR($1::date, 'YYYY-MM'))
+          AND ($2::date IS NULL OR mc.period_month <= TO_CHAR($2::date, 'YYYY-MM'))
+        GROUP BY mc.channel
+      )
+      SELECT
+        ac.source_channel,
+        COALESCE(cl.total_leads, 0) AS total_leads,
+        COALESCE(cl.enrolled_count, 0) AS enrolled_count,
+        COALESCE(cr.total_revenue, 0) AS total_revenue,
+        COALESCE(cc.total_cost, 0) AS total_cost,
+        SUM(COALESCE(cl.total_leads, 0)) OVER() AS grand_total_leads
+      FROM all_channels ac
+      LEFT JOIN channel_leads cl ON ac.source_channel = cl.source_channel
+      LEFT JOIN channel_revenue cr ON ac.source_channel = cr.source_channel
+      LEFT JOIN channel_costs cc ON ac.source_channel = cc.source_channel
+      ORDER BY total_revenue DESC, total_leads DESC, total_cost DESC, ac.source_channel ASC;
+    `;
 
-        const whereClause = conditions.join(' AND ');
+    const directSql = `
+      WITH direct_enrolled AS (
+        SELECT COUNT(DISTINCT s.id) AS enrolled_count
+        FROM students s
+        JOIN enrollments e ON e.student_id = s.id
+        WHERE s.lead_id IS NULL
+          AND ($1::date IS NULL OR e.enrollment_date >= $1::date)
+          AND ($2::date IS NULL OR e.enrollment_date <= $2::date)
+      ),
+      direct_revenue AS (
+        SELECT COALESCE(SUM(pr.amount), 0) AS total_revenue
+        FROM students s
+        JOIN enrollments e ON e.student_id = s.id
+        JOIN payment_receipts pr ON pr.enrollment_id = e.id
+        WHERE s.lead_id IS NULL
+          AND ($1::date IS NULL OR (pr.paid_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $1::date)
+          AND ($2::date IS NULL OR (pr.paid_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $2::date)
+      )
+      SELECT
+        COALESCE(de.enrolled_count, 0) AS enrolled_count,
+        COALESCE(dr.total_revenue, 0) AS total_revenue
+      FROM direct_enrolled de
+      CROSS JOIN direct_revenue dr;
+    `;
 
-        const sql = `
-          WITH channel_leads AS (
-            SELECT 
-              source_channel,
-              COUNT(*) as total_leads,
-              COUNT(CASE WHEN pipeline_stage = 'ENROLLED' THEN 1 END) as enrolled_count
-            FROM leads l
-            WHERE ${whereClause}
-            GROUP BY source_channel
-          ),
-          channel_revenue AS (
-            SELECT 
-              l.source_channel,
-              COALESCE(SUM(pr.amount), 0) as total_revenue
-            FROM leads l
-            JOIN students s ON s.lead_id = l.id
-            JOIN enrollments e ON e.student_id = s.id
-            JOIN payment_receipts pr ON pr.enrollment_id = e.id
-            WHERE ${whereClause}
-            GROUP BY l.source_channel
-          )
-          SELECT 
-            cl.source_channel,
-            cl.total_leads,
-            cl.enrolled_count,
-            COALESCE(cr.total_revenue, 0) as total_revenue,
-            SUM(cl.total_leads) OVER() as grand_total_leads
-          FROM channel_leads cl
-          LEFT JOIN channel_revenue cr ON cl.source_channel = cr.source_channel
-          ORDER BY total_revenue DESC, total_leads DESC;
-        `;
-        const res = await query(sql, params);
+    try {
+      const [res, directRes] = await Promise.all([
+        query(sql, [startDate, endDate]),
+        query(directSql, [startDate, endDate]),
+      ]);
 
-        return res.rows.map((row) => {
-          const totalLeads = Number(row.total_leads || 0);
-          const grandTotal = Number(row.grand_total_leads || 1);
-          const enrolled = Number(row.enrolled_count || 0);
-          const revenue = Number(row.total_revenue || 0);
-          const conversionRate = totalLeads > 0 ? Number(((enrolled / totalLeads) * 100).toFixed(1)) : 0;
-          const avgTuition = enrolled > 0 ? Number((revenue / enrolled).toFixed(0)) : 0;
-          const percentageOfLeads = Number(((totalLeads / grandTotal) * 100).toFixed(1));
+      const channels: MarketingChannelROI[] = res.rows.map((row) => {
+        const totalLeads = Number(row.total_leads || 0);
+        const grandTotal = Number(row.grand_total_leads || 0);
+        const enrolled = Number(row.enrolled_count || 0);
+        const revenue = Number(row.total_revenue || 0);
+        const totalCost = Number(row.total_cost || 0);
+        const netRevenue = revenue - totalCost;
+        const conversionRate = totalLeads > 0 ? Number(((enrolled / totalLeads) * 100).toFixed(1)) : 0;
+        const avgTuition = enrolled > 0 ? Math.round(revenue / enrolled) : 0;
+        const percentageOfLeads = grandTotal > 0 ? Number(((totalLeads / grandTotal) * 100).toFixed(1)) : 0;
+        const roiPercentage =
+          totalCost > 0 ? Number((((revenue - totalCost) / totalCost) * 100).toFixed(1)) : null;
+        const costPerLead = totalCost > 0 && totalLeads > 0 ? Math.round(totalCost / totalLeads) : null;
+        const costPerEnrollment = totalCost > 0 && enrolled > 0 ? Math.round(totalCost / enrolled) : null;
 
-          return {
-            channel: row.source_channel,
-            channelName: CHANNEL_NAME_MAP[row.source_channel] || row.source_channel,
-            totalLeads,
-            percentageOfLeads,
-            enrolledCount: enrolled,
-            conversionRate,
-            totalRevenue: revenue,
-            averageTuitionPerEnrollment: avgTuition,
-          };
+        return {
+          channel: row.source_channel,
+          channelName: CHANNEL_NAME_MAP[row.source_channel] || row.source_channel,
+          isDirect: false,
+          totalLeads,
+          percentageOfLeads,
+          enrolledCount: enrolled,
+          conversionRate,
+          totalRevenue: revenue,
+          totalCost,
+          netRevenue,
+          roiPercentage,
+          costPerLead,
+          costPerEnrollment,
+          averageTuitionPerEnrollment: avgTuition,
+        };
+      });
+
+      const directRow = directRes.rows[0];
+      const directEnrolled = Number(directRow?.enrolled_count || 0);
+      const directRevenue = Number(directRow?.total_revenue || 0);
+
+      if (directEnrolled > 0 || directRevenue > 0) {
+        channels.push({
+          channel: 'DIRECT',
+          channelName: CHANNEL_NAME_MAP.DIRECT,
+          isDirect: true,
+          totalLeads: 0,
+          percentageOfLeads: 0,
+          enrolledCount: directEnrolled,
+          conversionRate: null,
+          totalRevenue: directRevenue,
+          totalCost: 0,
+          netRevenue: directRevenue,
+          roiPercentage: null,
+          costPerLead: null,
+          costPerEnrollment: null,
+          averageTuitionPerEnrollment: directEnrolled > 0 ? Math.round(directRevenue / directEnrolled) : 0,
         });
-      } catch (err: any) {
-        logger.error('Lỗi khi truy vấn Marketing Channel ROI:', err.message);
       }
-    }
 
-    // Mock fallback
-    return [
-      {
-        channel: 'FB_ADS',
-        channelName: 'Facebook Ads',
-        totalLeads: 4,
-        percentageOfLeads: 40.0,
-        enrolledCount: 1,
-        conversionRate: 25.0,
-        totalRevenue: 8500000,
-        averageTuitionPerEnrollment: 8500000,
-      },
-      {
-        channel: 'HOTLINE',
-        channelName: 'Hotline Trung tâm',
-        totalLeads: 2,
-        percentageOfLeads: 20.0,
-        enrolledCount: 1,
-        conversionRate: 50.0,
-        totalRevenue: 8500000,
-        averageTuitionPerEnrollment: 8500000,
-      },
-      {
-        channel: 'WEBSITE',
-        channelName: 'Website Trực tuyến',
-        totalLeads: 2,
-        percentageOfLeads: 20.0,
-        enrolledCount: 0,
-        conversionRate: 0.0,
-        totalRevenue: 0,
-        averageTuitionPerEnrollment: 0,
-      },
-      {
-        channel: 'WALK_IN',
-        channelName: 'Khách đến trực tiếp (Walk-in)',
-        totalLeads: 1,
-        percentageOfLeads: 10.0,
-        enrolledCount: 0,
-        conversionRate: 0.0,
-        totalRevenue: 0,
-        averageTuitionPerEnrollment: 0,
-      },
-      {
-        channel: 'REFERRAL',
-        channelName: 'Học viên / Bạn bè giới thiệu',
-        totalLeads: 1,
-        percentageOfLeads: 10.0,
-        enrolledCount: 0,
-        conversionRate: 0.0,
-        totalRevenue: 0,
-        averageTuitionPerEnrollment: 0,
-      },
-    ];
+      return channels;
+    } catch (err: any) {
+      logger.error('Lỗi khi truy vấn Marketing Channel ROI:', err.message);
+      throw err;
+    }
+  }
+
+  /**
+   * 4b. Lấy chi phí marketing theo từng kênh cho 1 tháng (YYYY-MM)
+   */
+  static async getMarketingCosts(periodMonth: string): Promise<MarketingCostItem[]> {
+    const sql = `
+      SELECT
+        mc.channel,
+        mc.period_month,
+        mc.amount,
+        mc.notes,
+        mc.updated_by,
+        u.full_name AS updated_by_name,
+        mc.updated_at
+      FROM marketing_costs mc
+      LEFT JOIN users u ON u.id = mc.updated_by
+      WHERE mc.period_month = $1;
+    `;
+    const res = await query(sql, [periodMonth]);
+    const rowMap = new Map(res.rows.map((r) => [r.channel, r]));
+
+    return MARKETING_CHANNELS.map((channel) => {
+      const row = rowMap.get(channel);
+      return {
+        channel,
+        channelName: CHANNEL_NAME_MAP[channel] || channel,
+        periodMonth,
+        amount: row ? Number(row.amount || 0) : 0,
+        notes: row?.notes || '',
+        updatedBy: row?.updated_by ?? null,
+        updatedByName: row?.updated_by_name ?? null,
+        updatedAt: row?.updated_at ? new Date(row.updated_at).toISOString() : null,
+      };
+    });
+  }
+
+  /**
+   * 4c. Cập nhật hàng loạt chi phí marketing của 1 tháng (upsert nguyên tử)
+   */
+  static async upsertMarketingCosts(
+    periodMonth: string,
+    items: UpsertMarketingCostInput[],
+    updatedBy: number | null
+  ): Promise<MarketingCostItem[]> {
+    await withTransaction(async (client) => {
+      for (const item of items) {
+        await client.query(
+          `
+            INSERT INTO marketing_costs (channel, period_month, amount, notes, updated_by, updated_at)
+            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+            ON CONFLICT (channel, period_month)
+            DO UPDATE SET
+              amount = EXCLUDED.amount,
+              notes = EXCLUDED.notes,
+              updated_by = EXCLUDED.updated_by,
+              updated_at = CURRENT_TIMESTAMP;
+          `,
+          [item.channel, periodMonth, item.amount, item.notes?.trim() || null, updatedBy]
+        );
+      }
+    });
+
+    return this.getMarketingCosts(periodMonth);
   }
 
   /**
@@ -786,11 +982,11 @@ export class AnalyticsRepository {
     let paramIndex = 1;
 
     if (filter.startDate) {
-      conditions.push(`created_at >= $${paramIndex++}`);
+      conditions.push(`(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date >= $${paramIndex++}::date`);
       params.push(filter.startDate);
     }
     if (filter.endDate) {
-      conditions.push(`created_at <= $${paramIndex++}`);
+      conditions.push(`(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= $${paramIndex++}::date`);
       params.push(filter.endDate);
     }
 
@@ -865,12 +1061,18 @@ export class AnalyticsRepository {
         return channels.map((item) => ({
           'Kênh nguồn': item.channelName,
           'Mã kênh': item.channel,
-          'Tổng số Lead': item.totalLeads,
-          'Tỷ trọng Lead (%)': `${item.percentageOfLeads}%`,
-          'Số Lead nhập học': item.enrolledCount,
-          'Tỷ lệ chuyển đổi (%)': `${item.conversionRate}%`,
+          'Phân loại': item.isDirect ? 'Trực tiếp (Không qua Lead)' : 'Kênh Marketing',
+          'Tổng số Lead': item.isDirect ? '—' : item.totalLeads,
+          'Tỷ trọng Lead (%)': item.isDirect ? '—' : `${item.percentageOfLeads}%`,
+          'Số học viên nhập học': item.enrolledCount,
+          'Tỷ lệ chuyển đổi (%)': item.conversionRate !== null ? `${item.conversionRate}%` : '—',
+          'Chi phí Marketing (VND)': item.totalCost,
           'Tổng doanh thu thu về (VND)': item.totalRevenue,
-          'Học phí bình quân / học viên': item.averageTuitionPerEnrollment,
+          'Lợi nhuận gộp (VND)': item.netRevenue,
+          'ROI (%)': item.roiPercentage !== null ? `${item.roiPercentage}%` : 'Chưa nhập chi phí',
+          'CPL (VND/Lead)': item.costPerLead !== null ? item.costPerLead : '—',
+          'CAC (VND/Học viên)': item.costPerEnrollment !== null ? item.costPerEnrollment : '—',
+          'Học phí bình quân / học viên (VND)': item.averageTuitionPerEnrollment,
         }));
       }
 

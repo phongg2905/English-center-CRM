@@ -419,13 +419,14 @@ export class EnrollmentRepository {
     transactionReference?: string | null;
     receiverId: number;
     notes?: string | null;
+    paidAt?: Date | string | null;
   }): Promise<PaymentReceipt> {
     const sql = `
       INSERT INTO payment_receipts (
         enrollment_id, receipt_code, amount, payment_method,
-        transaction_reference, receiver_id, notes
+        transaction_reference, receiver_id, notes, paid_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, CURRENT_TIMESTAMP))
       RETURNING *
     `;
     const params = [
@@ -436,6 +437,7 @@ export class EnrollmentRepository {
       dto.transactionReference ?? null,
       dto.receiverId,
       dto.notes ?? null,
+      dto.paidAt ? new Date(dto.paidAt).toISOString() : null,
     ];
     const res = await query(sql, params);
     return mapRowToPaymentReceipt(res.rows[0]);

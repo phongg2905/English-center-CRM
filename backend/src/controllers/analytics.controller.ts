@@ -6,6 +6,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { AnalyticsService } from '../services/analytics.service.js';
+import { AuditLogService } from '../services/audit-log.service.js';
 import { ApiResponse } from '../utils/response.js';
 import { RevenuePeriod, ExportReportType, ExportFormat } from '../types/analytics.types.js';
 import { AppError } from '../utils/AppError.js';
@@ -91,6 +92,32 @@ export class AnalyticsController {
   }
 
   /**
+   * @route GET /api/analytics/revenue/receipts
+   * @desc  Lấy danh sách biên lai chi tiết khi nhấn vào một cột trong biểu đồ doanh thu
+   */
+  static async getRevenueReceiptsByPeriod(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { startDate, endDate, period, periodLabel, paymentMethod } = req.query;
+
+      const data = await AnalyticsService.getRevenueReceiptsByPeriod({
+        startDate: startDate as string | undefined,
+        endDate: endDate as string | undefined,
+        period: period as RevenuePeriod | undefined,
+        periodLabel: periodLabel as string | undefined,
+        paymentMethod: paymentMethod as string | undefined,
+      });
+
+      ApiResponse.success(
+        res,
+        data,
+        `Lấy danh sách biên lai kỳ ${data.periodLabel} thành công`
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * @route GET /api/analytics/sales-leaderboard
    * @desc  Lấy bảng xếp hạng hiệu suất tư vấn viên (Lead chốt, Win rate, Doanh số)
    */
@@ -114,7 +141,7 @@ export class AnalyticsController {
 
   /**
    * @route GET /api/analytics/channel-roi
-   * @desc  Lấy thống kê hiệu quả từng kênh Marketing
+   * @desc  Lấy thống kê hiệu quả & ROI từng kênh Marketing (kèm nhóm học viên DIRECT)
    */
   static async getChannelROI(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -125,7 +152,62 @@ export class AnalyticsController {
         endDate: endDate as string | undefined,
       });
 
-      ApiResponse.success(res, data, 'Lấy báo cáo hiệu quả kênh tuyển sinh thành công');
+      const summary = AnalyticsService.buildChannelROISummary(data);
+      ApiResponse.success(res, data, 'Lấy báo cáo hiệu quả & ROI kênh tuyển sinh thành công', 200, {
+        summary,
+        attributionNote:
+          'Kênh marketing tính theo ngày tạo Lead (Cohort) để khớp chi phí quảng cáo. Nhóm DIRECT tính theo ngày ghi danh & ngày thu tiền.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * @route GET /api/analytics/marketing-costs
+   * @desc  Lấy chi phí marketing theo từng kênh trong một tháng (YYYY-MM)
+   */
+  static async getMarketingCosts(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { periodMonth } = req.query;
+      const data = await AnalyticsService.getMarketingCosts(periodMonth as string | undefined);
+      ApiResponse.success(res, data, 'Lấy chi phí marketing thành công');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * @route PUT /api/analytics/marketing-costs
+   * @desc  Cập nhật chi phí quảng cáo theo từng kênh của một tháng (chỉ ADMIN)
+   */
+  static async saveMarketingCosts(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { periodMonth, items } = req.body || {};
+      const user = (req as any).user;
+      const userId = user?.userId ?? user?.id ?? null;
+
+      const data = await AnalyticsService.saveMarketingCosts(periodMonth, items, userId);
+
+      const totalAmount = data.reduce((sum, item) => sum + item.amount, 0);
+      await AuditLogService.log({
+        userId,
+        username: user?.username ?? 'system',
+        userRole: user?.role ?? 'SYSTEM',
+        ipAddress: req.ip ?? null,
+        module: 'SETTINGS',
+        action: 'UPDATE',
+        targetId: String(periodMonth),
+        targetLabel: `Chi phí Marketing ${periodMonth}`,
+        description: `Cập nhật chi phí marketing tháng ${periodMonth} (tổng ${totalAmount.toLocaleString('vi-VN')} VND)`,
+        metadata: {
+          periodMonth,
+          totalAmount,
+          channels: data.map((d) => ({ channel: d.channel, amount: d.amount })),
+        },
+      });
+
+      ApiResponse.success(res, data, `Đã lưu chi phí marketing tháng ${periodMonth}`);
     } catch (error) {
       next(error);
     }

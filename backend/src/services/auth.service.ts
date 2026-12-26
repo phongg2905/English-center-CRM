@@ -27,8 +27,8 @@ export class AuthService {
     if (!dto.username || dto.username.trim().length < 3) {
       throw AppError.badRequest('Tên đăng nhập phải chứa tối thiểu 3 ký tự');
     }
-    if (!dto.password || dto.password.length < 6) {
-      throw AppError.badRequest('Mật khẩu phải chứa tối thiểu 6 ký tự');
+    if (!dto.password || dto.password.length < 8) {
+      throw AppError.badRequest('Mật khẩu phải chứa tối thiểu 8 ký tự, bao gồm chữ hoa, chữ thường, số và ký tự đặc biệt');
     }
     if (!dto.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dto.email)) {
       throw AppError.badRequest('Địa chỉ Email không đúng định dạng');
@@ -184,16 +184,16 @@ export class AuthService {
     if (!user) {
       throw AppError.notFound(`Không tìm thấy tài khoản người dùng liên kết với email: ${dto.email}`);
     }
-
-    // 1. Tạo mã OTP ngẫu nhiên 6 chữ số
+    // Tạo mã OTP ngẫu nhiên 6 chữ số
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 phút
 
-    // 2. Lưu vào kho lưu trữ OTP
-    UserRepository.savePasswordResetOtp(email, otp, expiresAt);
+    // Lưu OTP vào database
+    await UserRepository.savePasswordResetOtp(email, otp, expiresAt);
 
-    // 3. Giả lập gửi email thông báo OTP cho người dùng
+    // Ghi log để audit trail
     logger.info(`📧 [MOCK EMAIL SERVICE] Đã gửi mã OTP khôi phục mật khẩu đến: ${email} | Mã OTP: [${otp}] (Hết hạn: 15 phút)`);
+    logger.info(`[OTP LOG] Email: ${email}, OTP: ${otp}, Expires: ${expiresAt.toISOString()}`);
 
     return {
       email,

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { EnrollmentController } from '../controllers/enrollment.controller.js';
+import { EnrollmentRequestController } from '../controllers/enrollment-request.controller.js';
 import { verifyToken, authorizeRoles } from '../middlewares/auth.middleware.js';
 
 const router = Router();
@@ -9,12 +10,36 @@ router.use(verifyToken);
 
 /**
  * @route POST /api/enrollments
- * @desc  Xếp lớp học viên (tự động sinh mã STU-xxx, chuyển Lead sang ENROLLED, kiểm tra khóa sĩ số UC-SYS-02)
+ * @desc  Xếp lớp học viên trực tiếp (chỉ ADMIN & Giáo vụ — SALES gửi yêu cầu qua /requests)
  */
 router.post(
   '/',
-  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  authorizeRoles('ADMIN', 'ACADEMIC'),
   EnrollmentController.enrollStudent
+);
+
+/**
+ * Luồng Đăng ký nhập học & Chờ Giáo vụ duyệt xếp lớp
+ */
+router.get(
+  '/requests',
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  EnrollmentRequestController.listRequests
+);
+router.post(
+  '/requests',
+  authorizeRoles('ADMIN', 'SALES', 'ACADEMIC'),
+  EnrollmentRequestController.submitRequest
+);
+router.post(
+  '/requests/:id/approve',
+  authorizeRoles('ADMIN', 'ACADEMIC'),
+  EnrollmentRequestController.approveRequest
+);
+router.post(
+  '/requests/:id/reject',
+  authorizeRoles('ADMIN', 'ACADEMIC'),
+  EnrollmentRequestController.rejectRequest
 );
 
 /**

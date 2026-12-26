@@ -89,6 +89,8 @@ export interface LeadFilterQuery {
   sourceChannel?: LeadSourceChannel;
   assignedSalesId?: number;
   search?: string;
+  startDate?: string;
+  endDate?: string;
   page?: number;
   limit?: number;
   sortBy?: 'created_at' | 'updated_at' | 'full_name';

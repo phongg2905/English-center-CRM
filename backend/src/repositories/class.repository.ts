@@ -46,7 +46,7 @@ export class ClassRepository {
   }): Promise<ClassWithCourse[]> {
     let sql = `
       SELECT c.id, c.course_id, c.class_code, c.class_name, c.schedule_days,
-             c.time_slot, c.room, c.teacher_name, c.start_date, c.max_capacity,
+             c.time_slot, c.room, c.teacher_name, c.start_date::text AS start_date, c.max_capacity,
              c.current_enrolled, c.status, c.created_at, c.updated_at,
              co.course_code, co.course_name, co.standard_tuition, co.target_output
       FROM classes c
@@ -84,7 +84,7 @@ export class ClassRepository {
   static async findById(id: number): Promise<ClassWithCourse | null> {
     const sql = `
       SELECT c.id, c.course_id, c.class_code, c.class_name, c.schedule_days,
-             c.time_slot, c.room, c.teacher_name, c.start_date, c.max_capacity,
+             c.time_slot, c.room, c.teacher_name, c.start_date::text AS start_date, c.max_capacity,
              c.current_enrolled, c.status, c.created_at, c.updated_at,
              co.course_code, co.course_name, co.standard_tuition, co.target_output
       FROM classes c
@@ -103,7 +103,7 @@ export class ClassRepository {
   static async findByIdForUpdate(id: number): Promise<ClassWithCourse | null> {
     const sql = `
       SELECT c.id, c.course_id, c.class_code, c.class_name, c.schedule_days,
-             c.time_slot, c.room, c.teacher_name, c.start_date, c.max_capacity,
+             c.time_slot, c.room, c.teacher_name, c.start_date::text AS start_date, c.max_capacity,
              c.current_enrolled, c.status, c.created_at, c.updated_at,
              co.course_code, co.course_name, co.standard_tuition, co.target_output
       FROM classes c
@@ -119,7 +119,7 @@ export class ClassRepository {
   static async findByCode(code: string): Promise<ClassWithCourse | null> {
     const sql = `
       SELECT c.id, c.course_id, c.class_code, c.class_name, c.schedule_days,
-             c.time_slot, c.room, c.teacher_name, c.start_date, c.max_capacity,
+             c.time_slot, c.room, c.teacher_name, c.start_date::text AS start_date, c.max_capacity,
              c.current_enrolled, c.status, c.created_at, c.updated_at,
              co.course_code, co.course_name, co.standard_tuition, co.target_output
       FROM classes c
