@@ -4,7 +4,8 @@
   <img src="https://img.shields.io/badge/Project-EduFlow_CRM-F97316?style=for-the-badge" alt="EduFlow CRM" />
   <img src="https://img.shields.io/badge/Course-Quản_Lý_Dự_Án_Phần_Mềm-2563EB?style=for-the-badge" alt="Software Project Management" />
   <img src="https://img.shields.io/badge/Institution-PTIT_(Nhóm_8)-DC2626?style=for-the-badge" alt="PTIT Group 8" />
-  <img src="https://img.shields.io/badge/Version-1.0.0-10B981?style=for-the-badge" alt="Version 1.0.0" />
+  <img src="https://img.shields.io/badge/Version-2.0.0_(5_Sprints)-10B981?style=for-the-badge" alt="Version 2.0.0" />
+  <a href="https://trello.com/b/LiLLbiz4"><img src="https://img.shields.io/badge/Trello_Board-Nhóm_8-0079BF?style=for-the-badge&logo=trello&logoColor=white" alt="Trello Board" /></a>
 </p>
 
 <p align="center">
@@ -70,36 +71,32 @@ Qua khảo sát nghiệp vụ thực tế (`[BA-01]`), phương thức vận hà
 ## ✨ 2. Tính Năng Cốt Lõi & Ma Trận Phân Quyền RBAC
 
 ### 2.1. Các phân hệ nghiệp vụ chính
-* **📊 Dashboard Điều Hành & Báo Cáo Phân Tích (`/dashboard`, `/reports`):**
-  * Thống kê KPI thời gian thực: Tổng số Leads, tỷ lệ chuyển đổi (Conversion Rate), doanh thu thực thu, tỷ lệ lấp đầy lớp học (Class Occupancy), bảng xếp hạng hiệu suất Sales (Leaderboard) và ROI theo kênh Marketing.
-  * Hỗ trợ xuất dữ liệu báo cáo định dạng `CSV` và `JSON`.
+* **📊 Dashboard Điều Hành 4 Vai Trò & Báo Cáo Phân Tích (`/dashboard`, `/reports` — `UC-04`):**
+  * Tổng quan thiết kế riêng biệt theo vai trò (`ADMIN`, `SALES`, `ACADEMIC`, `TEACHER`) với **Modal Drilldown tương tác** khi bấm trực tiếp vào cột xu hướng doanh thu thực, phễu tuyển sinh và từng thẻ KPI.
+  * Quản trị **Chi phí & Hiệu quả Marketing ROI thực tế** (`marketing_costs`) theo từng kênh (`FB_ADS`, `WEBSITE`, `HOTLINE`, `WALK_IN`, `REFERRAL`, `DIRECT`) tính CPL/CPA/ROI, bảng xếp hạng Sales (Leaderboard) và xuất báo cáo `CSV`/`JSON`.
 * **🎯 Quản Lý Tuyển Sinh & Phễu Lead Kanban (`/leads` — `UC-01`):**
-  * Thu thập Lead đa kênh (`FB_ADS`, `WEBSITE`, `HOTLINE`, `WALK_IN`, `REFERRAL`).
-  * Bảng Kanban trực quan 5 trạng thái vòng đời: `NEW` (Mới tiếp nhận) $\rightarrow$ `CONTACTING` (Đang chăm sóc) $\rightarrow$ `TEST_SCHEDULED` (Đã hẹn Test) $\rightarrow$ `ENROLLED` (Đã ghi danh) $\rightarrow$ `LOST` (Dừng chăm sóc, bắt buộc ghi nhận lý do `lost_reason`).
-  * Lưu trữ toàn bộ lịch sử tương tác tư vấn (`interaction_logs`) và lịch hẹn chăm sóc tiếp theo (`next_follow_up_at`).
-* **📝 Khảo Thí & Placement Test 4 Kỹ Năng (`/tests` — `UC-02`):**
-  * Đặt lịch thi đầu vào kèm cơ chế kiểm tra xung đột phòng thi và khung giờ (`time_slot`, `room`).
-  * Điểm danh ca thi (`SCHEDULED`, `PRESENT`, `ABSENT`, `CANCELLED`).
-  * Nhập điểm 4 kỹ năng (**Listening, Reading, Writing, Speaking**), tự động tính điểm `Overall` theo chuẩn làm tròn IELTS/TOEIC và **tự động đề xuất khóa học phù hợp** (`suggested_course_id`) dựa trên ngưỡng `min_entry_score` – `max_entry_score`.
-* **🏫 Quản Lý Khóa Học, Lớp Học & Học Viên (`/classes`, `/students` — `UC-03`):**
-  * Quản lý danh mục khóa học, lớp học, lịch học (`schedule_days`, `time_slot`), phòng học và giảng viên phụ trách.
-  * Quy trình ghi danh học viên (`enrollments`) tích hợp kiểm tra sĩ số thời gian thực bằng PostgreSQL Trigger & Transaction, ngăn chặn tuyệt đối tình trạng vượt quá `max_capacity`.
-  * Quản lý thu nộp học phí nhiều đợt (`UNPAID`, `PARTIAL`, `FULLY_PAID`, `REFUNDED`), phát hành biên lai thanh toán (`payment_receipts`) và hỗ trợ nghiệp vụ chuyển lớp (`transferClass`).
-* **👥 Quản Trị Nhân Sự, Cấu Hình & Nhật Ký Bảo Mật (`/staff`, `/settings`, `/audit-logs`):**
-  * Quản lý hồ sơ nhân sự, danh sách giảng viên (Teacher Roster), cấp lại mật khẩu, kích hoạt/vô hiệu hóa tài khoản.
-  * Lưu vết toàn bộ thao tác quan trọng của người dùng trong bảng nhật ký kiểm toán (`audit_logs`).
+  * Thu thập Lead đa kênh kèm thuật toán chặn trùng SĐT/Email thời gian thực (`BR-01`).
+  * Bảng Kanban 5 bước (`NEW` $\rightarrow$ `CONTACTING` $\rightarrow$ `TEST_SCHEDULED` $\rightarrow$ `ENROLLED` $\rightarrow$ `LOST`, bắt buộc `lost_reason` theo `BR-02`), lịch sử tư vấn (`consultation_logs`), **đặt lịch Placement Test trực tiếp ngay tại Drawer hồ sơ Lead** và **gửi Yêu cầu Nhập học sang Phòng Giáo vụ**.
+* **📝 Khảo Thí, Phân Công Giám Khảo & Placement Test 4 Kỹ Năng (`/tests` — `UC-02`):**
+  * Đặt lịch thi đầu vào kèm kiểm tra xung đột phòng thi và **thuật toán phân công Giám khảo phát hiện/chặn trùng lịch giảng dạy** (`BE-08`).
+  * Điểm danh ca thi (`SCHEDULED`, `PRESENT`, `ABSENT`, `CANCELLED`), nhập điểm 4 kỹ năng (**Listening, Reading, Writing, Speaking**), tự động tính `Overall` và đề xuất khóa học phù hợp (`suggested_course_id`) kèm xuất phiếu điểm PDF.
+* **🏫 Khóa Học, Lớp Học (Master-Detail) & Luồng Duyệt Nhập Học (`/classes`, `/students` — `UC-03`):**
+  * Giao diện **Master-Detail** gọn gàng giúp tìm nhanh khóa học, lọc lớp, theo dõi sĩ số thời gian thực và xem hàng đợi yêu cầu nhập học của từng lớp.
+  * **Tách bạch thẩm quyền Tuyển sinh – Giáo vụ (`enrollment_requests`):** Tư vấn viên (`SALES`) xác nhận học viên `ENROLLED` và gửi Yêu cầu nhập học (có thể chọn lớp đề xuất & ghi nhận tiền cọc/học phí thu trước); Giáo vụ (`ACADEMIC`/`ADMIN`) duyệt và chính thức xếp lớp trong 1 **ACID Transaction** (kiểm tra sĩ số trần `max_capacity`, tự động sinh hồ sơ `student`, bản ghi `enrollment` và phiếu thu `payment_receipt`), đi kèm badge số yêu cầu chờ duyệt realtime trên Sidebar.
+* **👥 Quản Trị Nhân Sự, Cấu Hình & Nhật Ký Bảo Mật (`/staff`, `/settings`, `/audit-logs` — `UC-05`):**
+  * Quản lý nhân sự, danh sách giảng viên (Teacher Roster), hồ sơ cá nhân (`/profile`), cài đặt trung tâm (`/settings`) và nhật ký kiểm toán (`audit_logs`).
 
 ### 2.2. Ma trận phân quyền RBAC (Role-Based Access Control)
 Hệ thống bảo vệ kép ở cả tầng **Frontend (`ProtectedRoute`, `Authorize`)** và tầng **Backend Middleware (`authenticate`, `authorize`)** với 4 vai trò:
 
 | Phân hệ / Chức năng | `ADMIN`<br>*(Quản trị viên)* | `SALES`<br>*(Tư vấn tuyển sinh)* | `ACADEMIC`<br>*(Giáo vụ đào tạo)* | `TEACHER`<br>*(Giảng viên)* |
 | :--- | :---: | :---: | :---: | :---: |
-| **Dashboard Tổng quan (`/dashboard`)** | ✅ Toàn quyền | ✅ Cá nhân & Chung | ✅ Học vụ & Chung | ✅ Lịch dạy & Chấm thi |
-| **Phễu Tuyển sinh & Leads (`/leads`)** | ✅ Toàn quyền | ✅ Quản lý & Chăm sóc | 👁️ Xem & Phối hợp | ❌ Không truy cập |
-| **Lịch thi & Placement Test (`/tests`)** | ✅ Toàn quyền | ✅ Đặt lịch thi | ✅ Điều phối & Nhập điểm | ✅ Chấm điểm & Nhận xét |
-| **Học viên & Ghi danh (`/students`)** | ✅ Toàn quyền | ✅ Ghi danh & Thu phí | ✅ Quản lý học vụ | 👁️ Xem học viên lớp dạy |
+| **Dashboard Tổng quan 4 Vai trò (`/dashboard`)** | ✅ Điều hành & Drilldown | ✅ Cá nhân & Drilldown | ✅ Hàng đợi duyệt & Lịch thi | ✅ Lịch dạy & Chấm thi |
+| **Phễu Tuyển sinh & Leads (`/leads`)** | ✅ Toàn quyền | ✅ Quản lý, Đặt Test & Gửi YC | 👁️ Xem & Phối hợp | ❌ Không truy cập |
+| **Lịch thi & Placement Test (`/tests`)** | ✅ Toàn quyền | ✅ Đặt lịch thi | ✅ Điều phối, Gán giám khảo | ✅ Chấm điểm & Nhận xét |
+| **Học viên & Duyệt Nhập học (`/students`)** | ✅ Toàn quyền | ✅ Gửi YC Nhập học & Thu phí | ✅ Duyệt YC, Xếp lớp & Học vụ | 👁️ Xem học viên lớp dạy |
 | **Khóa học & Lớp học (`/classes`)** | ✅ Toàn quyền | 👁️ Tra cứu lịch & Sĩ số | ✅ Tạo/Sửa/Xếp lớp | 👁️ Xem lớp phụ trách |
-| **Báo cáo & Thống kê (`/reports`)** | ✅ Toàn quyền | ✅ Hiệu suất tuyển sinh | ✅ Báo cáo học vụ | ❌ Không truy cập |
+| **Báo cáo, Doanh thu & ROI (`/reports`)** | ✅ Toàn quyền & Nhập chi phí | ✅ Hiệu suất tuyển sinh | ✅ Báo cáo học vụ | ❌ Không truy cập |
 | **Quản lý Nhân sự (`/staff`)** | ✅ Toàn quyền | ❌ Không truy cập | ❌ Không truy cập | ❌ Không truy cập |
 | **Cài đặt & Audit Logs (`/settings`, `/audit-logs`)** | ✅ Toàn quyền | ❌ Không truy cập | ❌ Không truy cập | ❌ Không truy cập |
 
@@ -198,10 +195,13 @@ english center CRM/
 │   ├── schema.sql                  # Script DDL tạo 10 bảng chuẩn 3NF, Indexes, Triggers & Views
 │   └── seed_data.sql               # Script DML nạp dữ liệu mẫu tiếng Việt chuẩn UTF-8
 │
-├── docs/                           # Bộ hồ sơ tài liệu Quản lý dự án & Kỹ thuật phần mềm (12 tài liệu)
+├── docs/                           # Bộ hồ sơ tài liệu Quản lý dự án & Kỹ thuật phần mềm (15 tài liệu)
 │   ├── CHARTER-01_Ban_Hien_chuong_du_an_Project_Charter.md
 │   ├── PM-01_Ke_hoach_quan_ly_tien_do_WBS_va_Gantt.md
+│   ├── PM-02_Uoc_luong_no_luc_va_Du_toan_ngan_sach.md
 │   ├── PM-03_Ke_hoach_quan_ly_rui_ro_Risk_Register.md
+│   ├── PM-04_Do_luong_hieu_suat_EVM_va_Agile_Metrics.md
+│   ├── PM-05_Ke_hoach_QA_QC_va_Kiem_soat_thay_doi.md
 │   ├── BA-01_Khao_sat_nghiep_vu_va_diem_nghen.md
 │   ├── BA-02_So_do_quy_trinh_nghiep_vu_tong_quan_BPMN.md
 │   ├── SRS-01_Yeu_cau_chuc_nang_va_phi_chuc_nang.md
@@ -223,13 +223,16 @@ english center CRM/
 
 ## 📚 5. Danh Mục Hồ Sơ Tài Liệu Kỹ Thuật & Quản Lý Dự Án
 
-Toàn bộ tài liệu của dự án được biên soạn bài bản theo tiêu chuẩn **PMBOK 7th Edition (PMI)** kết hợp **Agile/Scrum** và lưu trữ tại thư mục [`docs/`](./docs):
+Toàn bộ **15 tài liệu** của dự án được biên soạn bài bản theo tiêu chuẩn **PMBOK 7th Edition (PMI)** kết hợp **Agile/Scrum (5 Sprint: 28/09/2026 – 29/12/2026)**, đồng bộ trực tiếp với bảng [Trello Nhóm 8](https://trello.com/b/LiLLbiz4) và lưu trữ tại thư mục [`docs/`](./docs):
 
 | Mã tài liệu | Tên tài liệu chuyên môn | Phân nhóm | Đường dẫn tra cứu |
 | :---: | :--- | :---: | :--- |
 | **`CHARTER-01`** | Bản Hiến chương Dự án Phần mềm (Software Project Charter) | Quản lý dự án | [Xem tài liệu](./docs/CHARTER-01_Ban_Hien_chuong_du_an_Project_Charter.md) |
-| **`PM-01`** | Kế hoạch Quản lý Tiến độ, Cấu trúc WBS & Sơ đồ Gantt | Quản lý dự án | [Xem tài liệu](./docs/PM-01_Ke_hoach_quan_ly_tien_do_WBS_va_Gantt.md) |
-| **`PM-03`** | Kế hoạch Quản lý Rủi ro & Sổ đăng ký Rủi ro (Risk Register) | Quản lý dự án | [Xem tài liệu](./docs/PM-03_Ke_hoach_quan_ly_rui_ro_Risk_Register.md) |
+| **`PM-01`** | Kế hoạch Quản lý Tiến độ, Cấu trúc WBS, Đường găng CPM & Gantt 5 Sprint (v2.0) | Quản lý dự án | [Xem tài liệu](./docs/PM-01_Ke_hoach_quan_ly_tien_do_WBS_va_Gantt.md) |
+| **`PM-02`** | Ước lượng Nỗ lực (FPA IFPUG, PERT 3 điểm, Planning Poker) & Dự toán Ngân sách | Quản lý dự án | [Xem tài liệu](./docs/PM-02_Uoc_luong_no_luc_va_Du_toan_ngan_sach.md) |
+| **`PM-03`** | Kế hoạch Quản lý Rủi ro, RBS & Sổ đăng ký Rủi ro EMV (Risk Register) | Quản lý dự án | [Xem tài liệu](./docs/PM-03_Ke_hoach_quan_ly_rui_ro_Risk_Register.md) |
+| **`PM-04`** | Đo lường Hiệu suất Dự án: Quản trị Giá trị Thu được (EVM) & Agile Metrics | Quản lý dự án | [Xem tài liệu](./docs/PM-04_Do_luong_hieu_suat_EVM_va_Agile_Metrics.md) |
+| **`PM-05`** | Kế hoạch Đảm bảo Chất lượng (QA/QC, CoQ, DoR/DoD) & Kiểm soát Thay đổi (CR) | Quản lý dự án | [Xem tài liệu](./docs/PM-05_Ke_hoach_QA_QC_va_Kiem_soat_thay_doi.md) |
 | **`BA-01`** | Báo cáo Khảo sát Nghiệp vụ Thực tế & Phân tích Điểm nghẽn | Phân tích nghiệp vụ | [Xem tài liệu](./docs/BA-01_Khao_sat_nghiep_vu_va_diem_nghen.md) |
 | **`BA-02`** | Sơ đồ Quy trình Nghiệp vụ Tổng quan theo chuẩn BPMN 2.0 | Phân tích nghiệp vụ | [Xem tài liệu](./docs/BA-02_So_do_quy_trinh_nghiep_vu_tong_quan_BPMN.md) |
 | **`SRS-01`** | Đặc tả Yêu cầu Phần mềm (Functional & Non-Functional Requirements) | Đặc tả yêu cầu | [Xem tài liệu](./docs/SRS-01_Yeu_cau_chuc_nang_va_phi_chuc_nang.md) |
@@ -319,6 +322,14 @@ cd "english center CRM"
    npm run dev
    ```
    * Truy cập ứng dụng trên trình duyệt tại: **`http://localhost:5173`**
+
+### 6.5. Khởi chạy đồng thời cả Backend & Frontend (Khuyến nghị)
+Tại thư mục gốc của dự án, bạn có thể chạy cả hai dịch vụ cùng lúc bằng một lệnh duy nhất:
+```bash
+npm install
+npm run dev
+```
+*(Backend lắng nghe tại `http://localhost:5000`, Frontend tại `http://localhost:5173`.)*
 
 ---
 
