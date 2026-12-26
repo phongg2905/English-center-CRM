@@ -43,6 +43,7 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
 }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const isTeacher = user?.role?.toUpperCase() === 'TEACHER';
   const canScore = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_SCORE);
   const canAssignExaminer = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_ASSIGN_EXAMINER);
   const canDeleteCandidate = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_DELETE_CANDIDATE);
@@ -337,17 +338,16 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
               <th>Thí Sinh / Học Viên</th>
               <th>Ca Thi & Phòng</th>
               <th>Loại Bài Thi</th>
-              <th>Giảng Viên Test</th>
-              <th>Tư Vấn Viên</th>
+              {!isTeacher && <><th>Giám khảo</th><th>Tư vấn viên</th></>}
               <th>Trạng Thái</th>
               <th>Kết Quả / Gợi Ý</th>
-              <th style={{ textAlign: 'center' }}>Điểm Danh Một Chạm</th>
+              <th style={{ textAlign: 'center' }}>Điểm danh</th>
             </tr>
           </thead>
           <tbody>
             {tests.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
+                <td colSpan={isTeacher ? 6 : 8} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
                   Không có thí sinh nào trong ca thi hoặc điều kiện lọc đã chọn.
                 </td>
               </tr>
@@ -388,6 +388,7 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
                     {/* Loại bài thi */}
                     <td>{getTestTypeBadge(item.testType)}</td>
 
+                    {!isTeacher && <>
                     {/* Giảng viên phụ trách test (Examiner) */}
                     <td>
                       {canAssignExaminer ? (
@@ -434,6 +435,7 @@ export const CandidateRosterTable: React.FC<CandidateRosterTableProps> = ({
                       </span>
                     </td>
 
+                    </>}
                     {/* Trạng thái hiện tại */}
                     <td>{getStatusBadge(item.attendanceStatus)}</td>
 

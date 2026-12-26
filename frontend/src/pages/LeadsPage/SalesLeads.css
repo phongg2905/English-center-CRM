@@ -1,0 +1,57 @@
+.sales-leads .leads-filters-bar { align-items: stretch; }
+.sales-leads .behance-search-container { flex: 1 1 185px; max-width: 460px; }
+.sales-leads .behance-select { max-width: 100%; font-size: 12px; padding: 7px 8px; }
+.sales-scope {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9px;
+  background: #f1f5f9;
+}
+.sales-scope button, .sales-filter-toggle {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  cursor: pointer;
+}
+.sales-scope button[aria-pressed="true"] {
+  background: white;
+  color: #047857;
+  box-shadow: 0 1px 3px #0f172a1f;
+}
+.sales-filter-toggle { border: 1px solid #dbe3ee; }
+.sales-filter-toggle[aria-expanded="true"], .sales-filter-toggle:hover { background: #ecfdf5; color: #047857; }
+.sales-leads .kanban-board-container { gap: 8px; scroll-snap-type: x proximity; }
+.sales-leads .kanban-column {
+  min-width: 218px;
+  min-height: 315px;
+  height: calc(100dvh - 224px);
+  max-height: none;
+  scroll-snap-align: start;
+}
+.sales-leads .kanban-column:only-child { max-width: 100%; }
+.sales-leads .kanban-column:only-child .kanban-card-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr));
+  align-content: start;
+}
+.sales-leads .kanban-column-header { padding: 7px 8px; }
+.sales-leads .kanban-column-title { font-size: 12px; gap: 5px; }
+.sales-leads .kanban-card-list { gap: 6px; padding: 6px; }
+.sales-leads .lead-card { padding: 9px; gap: 6px; border-radius: 9px; min-width: 0; }
+.sales-leads .lead-student-info { min-width: 0; gap: 7px; overflow-wrap: anywhere; }
+.sales-leads .lead-avatar-sm { width: 26px; height: 26px; }
+.sales-leads .lead-student-name { font-size: 13px; }
+.sales-leads .lead-student-time { color: #64748b; }
+.sales-leads .lead-contact-item span { overflow: hidden; text-overflow: ellipsis; }
+.sales-leads .lead-card-footer { padding-top: 5px; margin: 0; gap: 4px; flex-wrap: wrap; }
+.sales-leads :is(button, .lead-card):focus-visible { outline: 2px solid #0d9488; outline-offset: 1px; }
+@media (max-width: 640px) {
+  .sales-leads .kanban-column { min-width: min(85%, 290px); }
+  .sales-leads .behance-search-container { flex-basis: 100%; }
+}

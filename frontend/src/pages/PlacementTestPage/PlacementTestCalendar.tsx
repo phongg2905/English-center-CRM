@@ -12,7 +12,7 @@ interface PlacementTestCalendarProps {
   tests: PlacementTestWithDetails[];
   selectedShift: { date: string; timeSlot: string; room?: string } | null;
   onSelectShift: (shift: { date: string; timeSlot: string; room?: string } | null) => void;
-  onQuickBookSlot: (date: string, timeSlot: string, room?: string) => void;
+  onQuickBookSlot?: (date: string, timeSlot: string, room?: string) => void;
 }
 
 const STANDARD_SLOTS = [
@@ -225,21 +225,19 @@ export const PlacementTestCalendar: React.FC<PlacementTestCalendarProps> = ({
                       roomCounts[roomName] ||
                       slotAvailabilities.find((a) => a.room === roomName)?.totalBooked ||
                       0;
-                    const maxCap = 10;
+                    const maxCap = slotAvailabilities.find(a => a.room === roomName)?.maxCapacity ?? 10;
                     const isFull = booked >= maxCap;
 
                     const isSelected =
                       selectedShift?.date === dateStr &&
                       selectedShift?.timeSlot === slot.key &&
-                      (!selectedShift.room ||
-                        roomName.toLowerCase().includes(selectedShift.room.toLowerCase()) ||
-                        selectedShift.room.toLowerCase().includes(roomName.toLowerCase()));
+                      (!selectedShift.room || selectedShift.room === roomName);
 
                     const roomTests = slotTests.filter((t) => (t.room || 'Phòng Lab 201') === roomName);
                     const testTypes = Array.from(new Set(roomTests.map((t) => t.testType)));
 
                     return (
-                      <div
+                      <button type="button"
                         key={roomName}
                         className={`pt-shift-card ${isSelected ? 'selected' : ''} ${isFull ? 'full' : ''}`}
                         onClick={() => handleShiftClick(dateStr, slot.key, roomName)}
@@ -270,7 +268,7 @@ export const PlacementTestCalendar: React.FC<PlacementTestCalendarProps> = ({
                         <div className="pt-capacity-bar-track">
                           <div
                             className={`pt-capacity-bar-fill ${
-                              isFull ? 'full' : booked >= 7 ? 'warning' : 'normal'
+                              isFull ? 'full' : booked >= maxCap * 0.7 ? 'warning' : 'normal'
                             }`}
                             style={{ width: `${Math.min(100, (booked / maxCap) * 100)}%` }}
                           />
@@ -279,25 +277,25 @@ export const PlacementTestCalendar: React.FC<PlacementTestCalendarProps> = ({
                         <div className="pt-capacity-meta">
                           <span
                             className={`pt-capacity-text ${
-                              isFull ? 'full' : booked >= 7 ? 'warning' : 'normal'
+                              isFull ? 'full' : booked >= maxCap * 0.7 ? 'warning' : 'normal'
                             }`}
                           >
-                            {isFull ? 'ĐÃ KÍN (10/10)' : `${booked}/${maxCap} Thí sinh`}
+                            {isFull ? 'Đã đầy (' + booked + '/' + maxCap + ')' : `${booked}/${maxCap} Thí sinh`}
                           </span>
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
 
                   {/* Add candidate button for this slot */}
-                  <button
+                  {onQuickBookSlot && <button
                     type="button"
                     className="pt-btn-add-shift"
                     onClick={() => onQuickBookSlot(dateStr, slot.key)}
                     title={`Đặt lịch test vào ngày ${dateStr} [${slot.key}]`}
                   >
                     <Plus size={12} /> Đặt lịch
-                  </button>
+                  </button>}
                 </div>
               );
             })}

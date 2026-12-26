@@ -676,6 +676,7 @@ export const ClassesPage: React.FC = () => {
   const canRecordPayment = hasRequiredRole(user?.role, ACTION_PERMISSIONS.RECORD_PAYMENT);
   const canTransferClass = hasRequiredRole(user?.role, ACTION_PERMISSIONS.CLASS_TRANSFER);
   const canViewTuition = hasRequiredRole(user?.role, ACTION_PERMISSIONS.VIEW_TUITION);
+  const isTeacher = user?.role === 'TEACHER';
   const isAdmin = user?.role === 'ADMIN';
 
   const initialCachedClasses = AcademicService.peekClasses();
@@ -831,6 +832,13 @@ export const ClassesPage: React.FC = () => {
     let mutated = false;
     const nextParams = new URLSearchParams(searchParams);
 
+    if (canManageClassesAndCourses && searchParams.get('create') === '1') {
+      setCreateInitialCourseId(undefined);
+      setIsCreateModalOpen(true);
+      nextParams.delete('create');
+      mutated = true;
+    }
+
     if (searchParam !== null && searchParam.trim()) {
       setSearchQuery(searchParam.trim());
       nextParams.delete('search');
@@ -841,7 +849,7 @@ export const ClassesPage: React.FC = () => {
       const found = classes.find((c) => c.id === Number(classIdParam));
       if (found) {
         const tabParam = searchParams.get('tab');
-        setDrawerInitialTab(tabParam === 'ROSTER' ? 'ROSTER' : 'GENERAL');
+        setDrawerInitialTab(isTeacher || tabParam === 'ROSTER' ? 'ROSTER' : 'GENERAL');
         setSelectedClass(found);
         nextParams.delete('classId');
         nextParams.delete('tab');
@@ -852,7 +860,7 @@ export const ClassesPage: React.FC = () => {
     if (mutated) {
       setSearchParams(nextParams, { replace: true });
     }
-  }, [classes, searchParams, setSearchParams]);
+  }, [classes, searchParams, setSearchParams, canManageClassesAndCourses]);
 
   // Unique Teacher options derived from classes
   const teacherOptions = useMemo(() => {
@@ -1167,7 +1175,7 @@ export const ClassesPage: React.FC = () => {
       'Phòng Học',
       'Sĩ Số',
       'Tối Đa',
-      'Học Phí (VNĐ)',
+      ...(canViewTuition ? ['Học Phí (VNĐ)'] : []),
     ];
 
     const rows = targetList.map((c) => [
@@ -1180,7 +1188,7 @@ export const ClassesPage: React.FC = () => {
       `"${c.room || ''}"`,
       c.currentEnrolled,
       c.maxCapacity,
-      c.standardTuition,
+      ...(canViewTuition ? [c.standardTuition] : []),
     ]);
 
     const csvContent =
@@ -1286,7 +1294,7 @@ export const ClassesPage: React.FC = () => {
   };
 
   return (
-    <div className="classes-page-container pb-32">
+    <div className={isTeacher ? 'classes-page-container teacher-classes' : 'classes-page-container pb-32'}>
       {/* BULK FEEDBACK TOAST BANNER */}
       {bulkActionMessage && (
         <div className="bulk-feedback-banner" role="status">
@@ -1306,7 +1314,7 @@ export const ClassesPage: React.FC = () => {
       {/* MASTER-DETAIL WORKSPACE: LEFT COURSE DIRECTORY + RIGHT CLASS WORKSPACE */}
       <div className="classes-master-layout">
         {/* LEFT RAIL: COMPACT COURSE DIRECTORY */}
-        <aside className="courses-rail" aria-label="Danh mục khóa học">
+        {!isTeacher && <aside className="courses-rail" aria-label="Danh mục khóa học">
           <div className="courses-rail-header">
             <div className="courses-rail-title-wrap">
               <BookOpen size={15} className="courses-rail-title-icon" />
@@ -1459,7 +1467,7 @@ export const ClassesPage: React.FC = () => {
               })
             )}
           </div>
-        </aside>
+        </aside>}
 
         {/* RIGHT PANE: COMPACT SEARCHABLE CLASS DIRECTORY */}
         <div className="classes-main-pane">
@@ -1689,7 +1697,15 @@ export const ClassesPage: React.FC = () => {
             </div>
 
             <div className="toolbar-inline-filters">
-              <select
+              {isTeacher ? (
+                <select aria-label="Lọc theo khóa học" className="toolbar-inline-select"
+                  value={selectedCourseFilter} onChange={e => setSelectedCourseFilter(e.target.value)}>
+                  <option value="ALL">Tất cả khóa học</option>
+                  {courses.filter(c => courseClassCountMap.get(c.id)?.total).map(c => (
+                    <option key={c.id} value={c.id}>{c.courseName}</option>
+                  ))}
+                </select>
+              ) : <select
                 value={selectedTeacherFilter}
                 onChange={(e) => setSelectedTeacherFilter(e.target.value)}
                 className={`toolbar-inline-select ${
@@ -1703,7 +1719,7 @@ export const ClassesPage: React.FC = () => {
                     {teacher}
                   </option>
                 ))}
-              </select>
+              </select>}
 
               <select
                 value={selectedScheduleFilter}
@@ -1822,7 +1838,7 @@ export const ClassesPage: React.FC = () => {
                           />
                         </th>
                         <th>Lớp học & Mã lớp</th>
-                        <th>Giảng viên & Phòng</th>
+                        <th>{isTeacher ? 'Phòng' : 'Giảng viên & Phòng'}</th>
                         <th>Lịch học & Khai giảng</th>
                         <th style={{ width: '150px' }}>Sĩ số</th>
                         {canEnrollStudent && <th style={{ width: '112px', textAlign: 'right' }}>Thao tác</th>}
@@ -1850,7 +1866,7 @@ export const ClassesPage: React.FC = () => {
                               isFullClass || isEndedClass ? 'is-muted' : ''
                             }`}
                             onClick={() => {
-                              setDrawerInitialTab('GENERAL');
+                              setDrawerInitialTab(isTeacher ? 'ROSTER' : 'GENERAL');
                               setSelectedClass(cls);
                             }}
                           >
@@ -1909,10 +1925,10 @@ export const ClassesPage: React.FC = () => {
 
                             {/* Cột 2: Giảng viên & Phòng học */}
                             <td>
-                              <div className="tbl-cell-primary">
+                              {!isTeacher && <div className="tbl-cell-primary">
                                 <User size={12} className="tbl-cell-icon" />
                                 <span>{formatTeacherName(cls.teacherName)}</span>
-                              </div>
+                              </div>}
                               <div className="tbl-cell-sub">
                                 <MapPin size={12} className="tbl-cell-icon" />
                                 <span>{cls.room || 'Chưa xếp phòng'}</span>
@@ -2037,7 +2053,7 @@ export const ClassesPage: React.FC = () => {
                   }}
                   onDeleteCourse={handleDeleteCourse}
                   onSelectClassDetail={(cls) => {
-                    setDrawerInitialTab('GENERAL');
+                    setDrawerInitialTab(isTeacher ? 'ROSTER' : 'GENERAL');
                     setSelectedClass(cls);
                   }}
                   onQuickEnroll={(classId) => {
@@ -2201,7 +2217,7 @@ export const ClassesPage: React.FC = () => {
           canRecordPayment ? (en) => setSelectedEnrollmentForPayment(en) : undefined
         }
         onTransferClass={canTransferClass ? (en) => setSelectedEnrollmentForTransfer(en) : undefined}
-        onPrintReceipt={(en) => handleQuickReceipt(en)}
+        onPrintReceipt={canViewTuition ? handleQuickReceipt : undefined}
       />
     </div>
   );

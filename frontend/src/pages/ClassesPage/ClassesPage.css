@@ -2598,3 +2598,7 @@
     max-height: 230px;
   }
 }
+
+.teacher-classes .classes-master-layout { grid-template-columns: minmax(0, 1fr); }
+.teacher-classes .classes-compact-table :is(th, td) { padding: 9px 10px; }
+.teacher-classes .toolbar-inline-select { max-width: 100%; }

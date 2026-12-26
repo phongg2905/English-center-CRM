@@ -207,3 +207,76 @@ export interface EnrollmentFilterQuery {
   status?: EnrollmentStatus | string;
   search?: string;
 }
+
+export type EnrollmentRequestStatus =
+  | 'PENDING_APPROVAL'
+  | 'AWAITING_PLACEMENT'
+  | 'APPROVED'
+  | 'REJECTED';
+
+export interface EnrollmentRequestItem {
+  id: number;
+  studentId: number;
+  studentCode: string;
+  studentName: string;
+  studentPhone: string;
+  studentEmail: string | null;
+  leadId: number | null;
+  desiredCourseId: number | null;
+  desiredCourseCode: string | null;
+  desiredCourseName: string | null;
+  requestedClassId: number | null;
+  requestedClassCode: string | null;
+  requestedClassName: string | null;
+  requestedClassCurrentEnrolled: number | null;
+  requestedClassMaxCapacity: number | null;
+  requestedClassStatus: ClassStatus | null;
+  consultantId: number | null;
+  consultantName: string | null;
+  originalTuition: number;
+  discountAmount: number;
+  finalAmount: number;
+  depositAmount: number;
+  depositPaymentMethod: PaymentMethod | null;
+  depositTransactionRef: string | null;
+  depositReceiverId: number | null;
+  depositReceiverName: string | null;
+  depositPaidAt: string | null;
+  status: EnrollmentRequestStatus;
+  notes: string | null;
+  rejectionReason: string | null;
+  reviewedBy: number | null;
+  reviewerName: string | null;
+  reviewedAt: string | null;
+  approvedEnrollmentId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnrollmentRequestSummary {
+  pendingApprovalCount: number;
+  awaitingPlacementCount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  totalOpenCount: number;
+  totalPendingDeposit: number;
+}
+
+export interface CreateEnrollmentRequestPayload {
+  leadId?: number;
+  studentId?: number;
+  desiredCourseId?: number | null;
+  requestedClassId?: number | null;
+  discountAmount?: number;
+  depositAmount?: number;
+  depositPaymentMethod?: PaymentMethod | null;
+  depositTransactionRef?: string;
+  notes?: string;
+  candidateInfo?: EnrollStudentCandidateInfo;
+}
+
+export interface ApproveEnrollmentRequestPayload {
+  classId?: number;
+  discountAmount?: number;
+  notes?: string;
+}

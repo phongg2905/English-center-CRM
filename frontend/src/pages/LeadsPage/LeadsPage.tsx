@@ -40,6 +40,8 @@ import {
 } from 'lucide-react';
 import { CreateLeadModal } from './CreateLeadModal';
 import { ScorecardPrintModal } from '../PlacementTestPage/ScorecardPrintModal';
+import { QuickBookModal } from '../PlacementTestPage/QuickBookModal';
+import { EnrollmentRequestModal } from '../StudentsPage/EnrollmentRequestModal';
 import { LeadService } from '../../services/lead.service';
 import { StaffService } from '../../services/staff.service';
 import { PlacementTestService } from '../../services/placement-test.service';
@@ -56,7 +58,15 @@ import type {
   PotentialLevel,
 } from '../../types/lead';
 import type { PlacementTestWithDetails } from '../../types/placement-test';
+import { collectPages } from '../../utils/collectPages';
 import '../../App.css';
+import './SalesLeads.css';
+
+const getLeadTests = (leadId: number, forceRefresh = false) =>
+  collectPages(async (page) => {
+    const result = await PlacementTestService.getTests({ leadId, page, limit: 100 }, { forceRefresh });
+    return { items: result.tests.filter(test => test.leadId === leadId), totalPages: result.totalPages };
+  });
 
 interface KanbanColConfig {
   id: LeadPipelineStage;
@@ -169,6 +179,9 @@ export const LeadsPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
+  const isSales = user?.role?.toUpperCase() === 'SALES';
+  const myId = String(user?.id);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const canCreateLead = hasRequiredRole(user?.role, ACTION_PERMISSIONS.LEAD_CREATE);
   const canEditLead = hasRequiredRole(user?.role, ACTION_PERMISSIONS.LEAD_EDIT);
   const canDeleteLead = hasRequiredRole(user?.role, ACTION_PERMISSIONS.LEAD_DELETE);
@@ -202,7 +215,7 @@ export const LeadsPage: React.FC = () => {
   const [selectedStageFilter, setSelectedStageFilter] = useState<'ALL' | LeadPipelineStage>('ALL');
   const [selectedSource, setSelectedSource] = useState<string>('ALL');
   const [selectedInterest, setSelectedInterest] = useState<string>('ALL');
-  const [selectedConsultant, setSelectedConsultant] = useState<string>('ALL');
+  const [selectedConsultant, setSelectedConsultant] = useState<string>(isSales && !searchParams.get('search') ? myId : 'ALL');
   const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
 
   // Per-Status Search Queries inside each Kanban column
@@ -219,11 +232,14 @@ export const LeadsPage: React.FC = () => {
   const [tablePageSize, setTablePageSize] = useState<number>(10);
 
   // Selected lead for Tabbed Profile Window
+  const profileRequest = React.useRef(0);
   const [selectedLead, setSelectedLead] = useState<LeadWithDetails | null>(null);
   const [activeDrawerTab, setActiveDrawerTab] = useState<'OVERVIEW' | 'TIMELINE' | 'TESTS'>('OVERVIEW');
   const [timelineLogs, setTimelineLogs] = useState<InteractionLog[]>([]);
   const [leadPlacementTests, setLeadPlacementTests] = useState<PlacementTestWithDetails[]>([]);
   const [printScorecardTest, setPrintScorecardTest] = useState<PlacementTestWithDetails | null>(null);
+  const [bookingLead, setBookingLead] = useState<LeadWithDetails | null>(null);
+  const [enrollingRequestLead, setEnrollingRequestLead] = useState<LeadWithDetails | null>(null);
   const [isDeletingLead, setIsDeletingLead] = useState<boolean>(false);
   const [isTimelineLoading, setIsTimelineLoading] = useState<boolean>(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -271,7 +287,7 @@ export const LeadsPage: React.FC = () => {
   // Reset table page when filters change
   useEffect(() => {
     setTablePage(1);
-  }, [searchQuery, selectedStageFilter, selectedSource, selectedInterest, selectedConsultant]);
+  }, [searchQuery, selectedStageFilter, selectedSource, selectedInterest, selectedConsultant, columnSearches]);
 
   // Lock body scroll when drawer is open
   useEffect(() => {
@@ -339,8 +355,21 @@ export const LeadsPage: React.FC = () => {
     let mutated = false;
     const nextParams = new URLSearchParams(searchParams);
 
+    const stage = KANBAN_COLUMNS.find(col => col.id === searchParams.get('stage'));
+    if (stage) {
+      setSelectedStageFilter(stage.id);
+      nextParams.delete('stage');
+      mutated = true;
+    }
+    if (searchParams.get('create') === '1' && canCreateLead) {
+      setCreateModalInitialStage('NEW');
+      setIsCreateModalOpen(true);
+      nextParams.delete('create');
+      mutated = true;
+    }
     if (qParam !== null && qParam.trim()) {
       setSearchQuery(qParam.trim());
+      if (isSales) setSelectedConsultant('ALL');
       nextParams.delete('search');
       mutated = true;
     }
@@ -350,11 +379,15 @@ export const LeadsPage: React.FC = () => {
       if (!Number.isNaN(parsedId) && parsedId > 0) {
         LeadService.getLeadById(parsedId)
           .then((lead) => {
-            if (lead) handleSelectLead(lead);
+            if (lead) {
+              const tab = searchParams.get('tab');
+              handleSelectLead(lead, tab === 'TIMELINE' || tab === 'TESTS' ? tab : 'OVERVIEW');
+            }
           })
           .catch(() => {});
       }
       nextParams.delete('leadId');
+      nextParams.delete('tab');
       mutated = true;
     }
 
@@ -362,7 +395,7 @@ export const LeadsPage: React.FC = () => {
       setSearchParams(nextParams, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, canCreateLead, isSales]);
 
   // Delete Lead (Admin Only - ACTION_PERMISSIONS.LEAD_DELETE)
   const handleDeleteLead = async () => {
@@ -386,7 +419,8 @@ export const LeadsPage: React.FC = () => {
   };
 
   // Fetch timeline & placement tests when a lead is selected in window
-  const handleSelectLead = async (lead: LeadWithDetails) => {
+  const handleSelectLead = async (lead: LeadWithDetails, tab: 'OVERVIEW' | 'TIMELINE' | 'TESTS' = 'OVERVIEW') => {
+    const request = ++profileRequest.current;
     setSelectedLead(lead);
     setEditFullName(lead.fullName || '');
     setEditPhone(formatLeadPhoneForUser(lead, user?.id, user?.role));
@@ -400,7 +434,7 @@ export const LeadsPage: React.FC = () => {
     setSaveLeadSuccess(null);
     setSaveLeadError(null);
 
-    setActiveDrawerTab('OVERVIEW');
+    setActiveDrawerTab(tab);
     setIsTimelineLoading(true);
     setTimelineLogs([]);
     setLeadPlacementTests([]);
@@ -411,19 +445,15 @@ export const LeadsPage: React.FC = () => {
     try {
       const [logs, testsRes] = await Promise.all([
         LeadService.getTimeline(lead.id).catch(() => []),
-        PlacementTestService.getTests({ limit: 100 }).catch(() => ({ tests: [] })),
+        getLeadTests(lead.id).catch(() => []),
       ]);
+      if (request !== profileRequest.current) return;
       setTimelineLogs(logs);
-      const allTests = Array.isArray(testsRes)
-        ? testsRes
-        : Array.isArray(testsRes?.tests)
-        ? testsRes.tests
-        : [];
-      setLeadPlacementTests(allTests.filter((t) => t.leadId === lead.id));
+      setLeadPlacementTests(testsRes);
     } catch (err) {
       console.warn('Không thể tải lịch sử chăm sóc của Lead:', err);
     } finally {
-      setIsTimelineLoading(false);
+      if (request === profileRequest.current) setIsTimelineLoading(false);
     }
   };
 
@@ -659,12 +689,10 @@ export const LeadsPage: React.FC = () => {
   }, [consultants, kanbanData]);
 
   // Filtered Kanban columns (supports both Global Search AND Per-Status Column Search)
-  const filteredColumns = useMemo(() => {
+  const matchingColumns = useMemo(() => {
     const qGlobal = searchQuery.toLowerCase().trim();
 
-    return KANBAN_COLUMNS.filter(
-      (col) => selectedStageFilter === 'ALL' || col.id === selectedStageFilter
-    ).map((col) => {
+    return KANBAN_COLUMNS.map((col) => {
       const colLeads = kanbanData[col.id] || [];
       const qCol = (columnSearches[col.id] || '').toLowerCase().trim();
 
@@ -699,7 +727,6 @@ export const LeadsPage: React.FC = () => {
 
       return {
         ...col,
-        totalRawCount: colLeads.length,
         count: filtered.length,
         leads: filtered,
       };
@@ -708,11 +735,14 @@ export const LeadsPage: React.FC = () => {
     kanbanData,
     searchQuery,
     columnSearches,
-    selectedStageFilter,
     selectedInterest,
     selectedSource,
     selectedConsultant,
   ]);
+
+  const filteredColumns = useMemo(() => matchingColumns.filter(
+    col => selectedStageFilter === 'ALL' || col.id === selectedStageFilter
+  ), [matchingColumns, selectedStageFilter]);
 
   // Flat filtered list for Table View
   const allFilteredLeads = useMemo(() => {
@@ -724,27 +754,20 @@ export const LeadsPage: React.FC = () => {
     return allFilteredLeads.slice(start, start + tablePageSize);
   }, [allFilteredLeads, tablePage, tablePageSize]);
 
-  const totalLeadsCount = useMemo(() => {
-    return (
-      (kanbanData.NEW?.length || 0) +
-      (kanbanData.CONTACTING?.length || 0) +
-      (kanbanData.TEST_SCHEDULED?.length || 0) +
-      (kanbanData.ENROLLED?.length || 0) +
-      (kanbanData.LOST?.length || 0)
-    );
-  }, [kanbanData]);
+  const totalLeadsCount = matchingColumns.reduce((sum, col) => sum + col.count, 0);
+  const extraFilters = Number(selectedInterest !== 'ALL') + Number(selectedSource !== 'ALL');
 
   return (
-    <div className="dashboard-page" style={{ padding: '0', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className={isSales ? 'dashboard-page sales-leads' : 'dashboard-page'} style={{ padding: '0', display: 'flex', flexDirection: 'column', gap: '14px' }}>
       {/* 1. Unified Action & Filter Toolbar */}
       <div
         className="leads-filters-bar"
         style={{
           display: 'flex',
           flexDirection: 'column',
-          gap: '12px',
+          gap: isSales ? '8px' : '12px',
           background: '#ffffff',
-          padding: '14px 18px',
+          padding: isSales ? '10px' : '14px 18px',
           borderRadius: '16px',
           border: '1px solid #e2e8f0',
           boxShadow: '0 2px 10px rgba(15, 23, 42, 0.03)',
@@ -752,9 +775,9 @@ export const LeadsPage: React.FC = () => {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
           {/* Left Wing: Search & Dropdown Filters */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flex: 1, minWidth: '300px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flex: 1, minWidth: 'min(100%, 300px)' }}>
             {/* Global Search input */}
-            <div className="behance-search-container" style={{ minWidth: '250px', position: 'relative' }}>
+            <div className="behance-search-container" style={{ minWidth: isSales ? 'min(100%, 180px)' : '250px', position: 'relative' }}>
               <Search size={15} style={{ position: 'absolute', left: '12px', color: '#94a3b8' }} />
               <input
                 type="text"
@@ -786,7 +809,22 @@ export const LeadsPage: React.FC = () => {
             </div>
 
             {/* Filter Sources */}
-            <select
+            {isSales && (
+              <>
+                <div className="sales-scope" aria-label="Phạm vi lead">
+                  <button type="button" aria-pressed={selectedConsultant === myId}
+                    onClick={() => setSelectedConsultant(myId)}>Của tôi</button>
+                  <button type="button" aria-pressed={selectedConsultant === 'ALL'}
+                    onClick={() => setSelectedConsultant('ALL')}>Tất cả</button>
+                </div>
+                <button type="button" className="sales-filter-toggle" aria-expanded={filtersOpen}
+                  onClick={() => setFiltersOpen(!filtersOpen)}>
+                  Bộ lọc{extraFilters > 0 ? ' (' + extraFilters + ')' : ''}
+                </button>
+              </>
+            )}
+            {(!isSales || filtersOpen) && <>
+            <select aria-label="Nguồn tiếp cận"
               value={selectedSource}
               onChange={(e) => setSelectedSource(e.target.value)}
               className="behance-select"
@@ -801,6 +839,7 @@ export const LeadsPage: React.FC = () => {
 
             {/* Filter Interests */}
             <select
+              aria-label="Khóa học"
               value={selectedInterest}
               onChange={(e) => setSelectedInterest(e.target.value)}
               className="behance-select"
@@ -813,22 +852,30 @@ export const LeadsPage: React.FC = () => {
 
             {/* Filter Consultant */}
             <select
+              aria-label="Tư vấn viên"
               value={selectedConsultant}
               onChange={(e) => setSelectedConsultant(e.target.value)}
               className="behance-select"
             >
               <option value="ALL">Tất cả tư vấn viên</option>
               <option value="UNASSIGNED">Chưa phân công</option>
-              {consultantOptions.map((c) => (
+              {isSales && <option value={myId}>Của tôi</option>}
+              {consultantOptions.filter(c => !isSales || String(c.id) !== myId).map((c) => (
                 <option key={c.id} value={String(c.id)}>
                   TVV: {c.fullName}
                 </option>
               ))}
             </select>
+            </>}
+            {isSales && !filtersOpen && ![myId, 'ALL'].includes(selectedConsultant) && (
+              <button className="sales-filter-toggle" type="button" onClick={() => setSelectedConsultant(myId)}>
+                {consultantOptions.find(c => String(c.id) === selectedConsultant)?.fullName || 'Chưa phân công'} ×
+              </button>
+            )}
           </div>
 
           {/* Right Wing: View Switcher & Primary Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, flexWrap: 'wrap', maxWidth: '100%' }}>
             {/* View Mode Toggle: Kanban vs Table */}
             <div
               style={{
@@ -958,10 +1005,11 @@ export const LeadsPage: React.FC = () => {
           }}
         >
           <span style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', marginRight: '4px' }}>
-            Trạng thái khách hàng:
+            {isSales ? 'Giai đoạn' : 'Trạng thái khách hàng:'}
           </span>
           <button
             type="button"
+            aria-pressed={selectedStageFilter === 'ALL'}
             onClick={() => setSelectedStageFilter('ALL')}
             style={{
               display: 'inline-flex',
@@ -978,7 +1026,7 @@ export const LeadsPage: React.FC = () => {
               transition: 'all 0.15s ease',
             }}
           >
-            <span>Tất cả trạng thái</span>
+            <span>{isSales ? 'Tất cả' : 'Tất cả trạng thái'}</span>
             <span
               style={{
                 padding: '1px 7px',
@@ -992,13 +1040,13 @@ export const LeadsPage: React.FC = () => {
             </span>
           </button>
 
-          {KANBAN_COLUMNS.map((col) => {
+          {matchingColumns.map((col) => {
             const isSelected = selectedStageFilter === col.id;
-            const rawCount = (kanbanData[col.id] || []).length;
             return (
               <button
                 key={col.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedStageFilter(isSelected ? 'ALL' : col.id)}
                 style={{
                   display: 'inline-flex',
@@ -1026,7 +1074,7 @@ export const LeadsPage: React.FC = () => {
                     color: isSelected ? '#ffffff' : col.color,
                   }}
                 >
-                  {rawCount}
+                  {col.count}
                 </span>
               </button>
             );
@@ -1123,7 +1171,7 @@ export const LeadsPage: React.FC = () => {
                           borderColor: `${col.color}30`,
                         }}
                       >
-                        {col.count} Leads
+                        {col.count}{!isSales && ' Leads'}
                       </span>
                       {col.id === 'NEW' && canCreateLead && (
                         <button
@@ -1219,6 +1267,14 @@ export const LeadsPage: React.FC = () => {
                       <div
                         key={lead.id}
                         className={`lead-card ${isThisCardDragging ? 'is-dragging' : ''}`}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            void handleSelectLead(lead);
+                          }
+                        }}
                         draggable={canEditLead}
                         onDragStart={(e) => {
                           if (!canEditLead) return;
@@ -1254,10 +1310,10 @@ export const LeadsPage: React.FC = () => {
                             <Phone size={13} style={{ color: '#2563eb', flexShrink: 0 }} />
                             <span style={{ fontWeight: 500 }} title={isLeadPhoneMaskedForUser(lead, user?.id, user?.role) ? "Đã che 3 số cuối SĐT (NFR-SEC-03)" : undefined}>{formatLeadPhoneForUser(lead, user?.id, user?.role)}</span>
                           </div>
-                          <div className="lead-contact-item">
+                          {(!isSales || lead.email) && <div className="lead-contact-item">
                             <Mail size={13} style={{ color: '#94a3b8', flexShrink: 0 }} />
                             <span>{lead.email || 'Chưa cập nhật email'}</span>
-                          </div>
+                          </div>}
                         </div>
 
                         {/* Lost reason notification if LOST */}
@@ -1307,9 +1363,9 @@ export const LeadsPage: React.FC = () => {
                             </span>
                           </div>
 
-                          <span style={{ fontWeight: 500, color: '#64748b' }}>
+                          {(!isSales || selectedConsultant !== myId) && <span style={{ fontWeight: 500, color: '#64748b' }}>
                             {lead.assignedSalesName || 'Chưa gán'}
-                          </span>
+                          </span>}
                         </div>
                       </div>
                     );
@@ -2404,39 +2460,34 @@ export const LeadsPage: React.FC = () => {
                         size="md"
                         iconLeft={<Calendar size={16} />}
                         onClick={() => {
-                          const targetId = selectedLead.id;
-                          setSelectedLead(null);
-                          navigate(`/tests?bookLeadId=${targetId}`);
+                          setBookingLead(selectedLead);
                         }}
                         style={{ background: '#2563eb', width: '100%', justifyContent: 'center' }}
                       >
                         Đặt Lịch Thi Placement Test Cho Học Viên Này
                       </Button>
 
-                      {canEnrollStudent && selectedLead.pipelineStage === 'ENROLLED' && (
-                        <Button
-                          variant="glass"
-                          size="md"
-                          iconLeft={<GraduationCap size={16} />}
-                          onClick={() => {
-                            const targetId = selectedLead.id;
-                            const scoredTest = leadPlacementTests.find((t) => t.suggestedCourseId);
-                            const recCourseId = scoredTest?.suggestedCourseId;
-                            setSelectedLead(null);
-                            navigate(`/students?enrollLeadId=${targetId}${recCourseId ? `&courseId=${recCourseId}` : ''}`);
-                          }}
-                          style={{
-                            background: '#ecfdf5',
-                            color: '#047857',
-                            border: '1px solid #a7f3d0',
-                            fontWeight: 700,
-                            width: '100%',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          Xếp Lớp Cho Học Viên Này
-                        </Button>
-                      )}
+                      {hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_REQUEST_SUBMIT) &&
+                        selectedLead.pipelineStage !== 'LOST' && (
+                          <Button
+                            variant="glass"
+                            size="md"
+                            iconLeft={<GraduationCap size={16} />}
+                            onClick={() => setEnrollingRequestLead(selectedLead)}
+                            style={{
+                              background: '#ecfdf5',
+                              color: '#047857',
+                              border: '1px solid #a7f3d0',
+                              fontWeight: 700,
+                              width: '100%',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            {canEnrollStudent
+                              ? 'Chuyển Sang Đăng Ký Nhập Học / Duyệt Lớp'
+                              : 'Chuyển Sang Đăng Ký Nhập Học (Gửi Giáo Vụ)'}
+                          </Button>
+                        )}
                     </div>
                   </div>
                 )}
@@ -2541,6 +2592,98 @@ export const LeadsPage: React.FC = () => {
           }
         />
       )}
+
+      {/* Quick Book Placement Test Modal (mở trực tiếp tại Leads, khóa đúng học viên đang tư vấn) */}
+      <QuickBookModal
+        isOpen={Boolean(bookingLead)}
+        onClose={() => setBookingLead(null)}
+        lockLead
+        preselectedLead={
+          bookingLead
+            ? {
+                id: bookingLead.id,
+                fullName: bookingLead.fullName,
+                phoneNumber: formatLeadPhoneForUser(bookingLead, user?.id, user?.role),
+                email: bookingLead.email || null,
+                targetSubject: bookingLead.interest,
+                status: bookingLead.pipelineStage,
+              }
+            : null
+        }
+        initialTestType={
+          bookingLead?.interest === 'TOEIC'
+            ? 'TOEIC'
+            : bookingLead?.interest === 'COMMUNICATION'
+              ? 'GENERAL'
+              : 'IELTS'
+        }
+        onSuccess={async () => {
+          const targetId = bookingLead?.id;
+          setBookingLead(null);
+          await loadData(true);
+          if (targetId && selectedLead?.id === targetId) {
+            try {
+              const refreshedLead = await LeadService.getLeadById(targetId);
+              setSelectedLead(refreshedLead);
+              setEditStage(refreshedLead.pipelineStage);
+              const [logs, testsRes] = await Promise.all([
+                LeadService.getTimeline(targetId).catch(() => []),
+                getLeadTests(targetId, true).catch(() => []),
+              ]);
+              setTimelineLogs(logs);
+              setLeadPlacementTests(testsRes);
+              setActiveDrawerTab('TESTS');
+              setSaveLeadSuccess('Đã đặt lịch kiểm tra đầu vào thành công!');
+              setTimeout(() => setSaveLeadSuccess(null), 4000);
+            } catch (err) {
+              console.warn('Không thể làm mới hồ sơ Lead sau khi đặt lịch test:', err);
+            }
+          }
+        }}
+      />
+
+      {/* Modal Chuyển Lead sang Đăng Ký Nhập Học (chọn sẵn lớp gửi Giáo vụ duyệt hoặc chờ xếp lớp sau, kèm tiền cọc) */}
+      <EnrollmentRequestModal
+        isOpen={Boolean(enrollingRequestLead)}
+        onClose={() => setEnrollingRequestLead(null)}
+        preselectedLead={
+          enrollingRequestLead
+            ? {
+                id: enrollingRequestLead.id,
+                fullName: enrollingRequestLead.fullName,
+                phoneNumber: formatLeadPhoneForUser(enrollingRequestLead, user?.id, user?.role),
+                email: enrollingRequestLead.email || null,
+                interest: enrollingRequestLead.interest,
+                pipelineStage: enrollingRequestLead.pipelineStage,
+              }
+            : null
+        }
+        initialCourseId={
+          leadPlacementTests.find((t) => t.suggestedCourseId)?.suggestedCourseId ?? undefined
+        }
+        onSuccess={async (created) => {
+          const targetId = enrollingRequestLead?.id;
+          setEnrollingRequestLead(null);
+          await loadData(true);
+          if (targetId && selectedLead?.id === targetId) {
+            try {
+              const refreshedLead = await LeadService.getLeadById(targetId);
+              setSelectedLead(refreshedLead);
+              setEditStage(refreshedLead.pipelineStage);
+              const logs = await LeadService.getTimeline(targetId).catch(() => []);
+              setTimelineLogs(logs);
+              setSaveLeadSuccess(
+                created.requestedClassCode
+                  ? `Đã gửi yêu cầu xếp lớp [${created.requestedClassCode}] chờ Giáo vụ duyệt!`
+                  : 'Đã chuyển học viên sang mục Đăng ký nhập học (chờ Giáo vụ xếp lớp sau)!'
+              );
+              setTimeout(() => setSaveLeadSuccess(null), 4500);
+            } catch (err) {
+              console.warn('Không thể làm mới Lead sau khi gửi yêu cầu nhập học:', err);
+            }
+          }
+        }}
+      />
 
       {/* 5. CREATE LEAD MODAL (FE-03B) */}
       <CreateLeadModal

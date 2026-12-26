@@ -22,6 +22,7 @@ import type {
   ExaminerAvailabilityResponse,
 } from '../../types/placement-test';
 import { formatLocalDate } from '../../utils/date';
+import './PlacementTestPage.css';
 
 interface QuickBookModalProps {
   isOpen: boolean;
@@ -31,6 +32,9 @@ interface QuickBookModalProps {
   initialTimeSlot?: string;
   initialRoom?: string;
   initialLeadId?: number;
+  preselectedLead?: LeadSimple | null;
+  lockLead?: boolean;
+  initialTestType?: TestType;
   availabilitySlots?: ShiftSlotAvailability[];
   lockShift?: boolean;
 }
@@ -50,6 +54,9 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
   initialTimeSlot,
   initialRoom,
   initialLeadId,
+  preselectedLead = null,
+  lockLead = false,
+  initialTestType,
   availabilitySlots = [],
   lockShift = false,
 }) => {
@@ -60,6 +67,7 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
   const [leads, setLeads] = useState<LeadSimple[]>([]);
   const [selectedLeadIds, setSelectedLeadIds] = useState<number[]>([]);
   const [leadSearchQuery, setLeadSearchQuery] = useState('');
+  const [fetchedSlots, setFetchedSlots] = useState<ShiftSlotAvailability[]>([]);
 
   // Direct Input Mode (Nhập danh sách thí sinh mới trực tiếp)
   const [newCandidates, setNewCandidates] = useState<NewCandidateInput[]>([
@@ -85,22 +93,48 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Fetch leads on modal open
+  // Fetch leads & reset state on modal open
   useEffect(() => {
     if (isOpen) {
       setErrorMsg(null);
       setSelectedExaminerId('');
-      if (initialLeadId) {
-        setActiveTab('select_existing');
-        setSelectedLeadIds([initialLeadId]);
+      setLeadSearchQuery('');
+      setNotes('');
+      if (initialTestType) {
+        setTestType(initialTestType);
       }
-      PlacementTestService.getAvailableLeads()
-        .then((data) => {
-          setLeads(data);
-        })
-        .catch(() => {});
+      const targetLeadId = preselectedLead?.id ?? initialLeadId;
+      if (targetLeadId) {
+        setActiveTab('select_existing');
+        setSelectedLeadIds([targetLeadId]);
+      } else {
+        setSelectedLeadIds([]);
+      }
+      if (!lockLead) {
+        PlacementTestService.getAvailableLeads()
+          .then((data) => {
+            setLeads(data);
+          })
+          .catch(() => {});
+      }
     }
-  }, [isOpen, initialLeadId]);
+  }, [isOpen, initialLeadId, preselectedLead?.id, lockLead, initialTestType]);
+
+  // Nếu trang gọi (ví dụ LeadsPage) chưa truyền availabilitySlots thì tự lấy sức chứa thực tế của ngày thi
+  useEffect(() => {
+    if (!isOpen || !testDate || availabilitySlots.length > 0) return;
+    let cancelled = false;
+    PlacementTestService.getAvailability(testDate, testDate)
+      .then((slots) => {
+        if (!cancelled) setFetchedSlots(slots);
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedSlots([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, testDate, availabilitySlots.length]);
 
   // Kiểm tra tự động Giảng viên rảnh/bận mỗi khi thay đổi Ngày / Ca / Phòng
   useEffect(() => {
@@ -138,7 +172,8 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
   }, [initialDate, initialTimeSlot, initialRoom]);
 
   // Calculate live capacity for selected date, slot and room
-  const matchedSlot = availabilitySlots.find((s) => {
+  const effectiveSlots = availabilitySlots.length > 0 ? availabilitySlots : fetchedSlots;
+  const matchedSlot = effectiveSlots.find((s) => {
     const sDate = (s.testDate || '').split('T')[0];
     const sRoom = (s.room || '').toLowerCase();
     const targetRoom = (room || '').toLowerCase();
@@ -204,6 +239,14 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
       (l.email && l.email.toLowerCase().includes(q))
     );
   });
+
+  // Resolve pinned lead object (từ preselectedLead truyền vào hoặc tìm trong leads)
+  const pinnedLeads: LeadSimple[] = selectedLeadIds
+    .map((id) => {
+      if (preselectedLead && preselectedLead.id === id) return preselectedLead;
+      return leads.find((l) => l.id === id) || null;
+    })
+    .filter(Boolean) as LeadSimple[];
 
   // Handle Submit
   const handleSubmit = async (e: React.FormEvent) => {
@@ -286,13 +329,17 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
   };
 
   return createPortal(
-    <div className="pt-modal-backdrop" onClick={onClose}>
+    <div className="pt-modal-backdrop" style={{ zIndex: 1250 }} onClick={onClose}>
       <div className="pt-modal-dialog" style={{ maxWidth: '680px' }} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="pt-modal-header">
           <h3 className="pt-modal-title">
             <Calendar size={20} color="var(--color-primary-royal)" />
-            {lockShift ? 'Thêm Thí Sinh Vào Ca Thi Đã Chọn' : 'Đặt Lịch Hẹn & Quản Lý Ca Thi'}
+            {lockLead
+              ? 'Đặt Lịch Thi Placement Test'
+              : lockShift
+                ? 'Thêm Thí Sinh Vào Ca Thi Đã Chọn'
+                : 'Đặt Lịch Hẹn & Quản Lý Ca Thi'}
           </h3>
           <button className="pt-modal-close-btn" onClick={onClose} aria-label="Đóng">
             <X size={18} />
@@ -334,196 +381,312 @@ export const QuickBookModal: React.FC<QuickBookModalProps> = ({
               </div>
             )}
 
-            {/* Mode Selector Tabs */}
-            <div style={{ display: 'flex', gap: '8px', padding: '4px', background: '#f1f5f9', borderRadius: '10px' }}>
-              <button
-                type="button"
-                className={`pt-view-toggle-btn ${activeTab === 'select_existing' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
-                onClick={() => setActiveTab('select_existing')}
+            {/* Pinned candidate card when booking directly for a specific Lead */}
+            {lockLead && pinnedLeads[0] ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  background: '#eef2ff',
+                  border: '1px solid #c7d2fe',
+                }}
               >
-                <User size={15} />
-                Chọn từ danh sách Lead ({selectedLeadIds.length} đã chọn)
-              </button>
-              <button
-                type="button"
-                className={`pt-view-toggle-btn ${activeTab === 'direct_input' ? 'active' : ''}`}
-                style={{ flex: 1, justifyContent: 'center' }}
-                onClick={() => setActiveTab('direct_input')}
-              >
-                <UserPlus size={15} />
-                Nhập trực tiếp thí sinh mới
-              </button>
-            </div>
-
-            {/* TAB 1: SELECT EXISTING LEADS (MULTI-SELECT) */}
-            {activeTab === 'select_existing' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                  <div style={{ position: 'relative', flex: 1 }}>
-                    <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-                    <input
-                      type="text"
-                      className="pt-form-input"
-                      style={{ paddingLeft: '32px', height: '36px', fontSize: '13px' }}
-                      placeholder="Tìm kiếm Lead theo tên hoặc số điện thoại..."
-                      value={leadSearchQuery}
-                      onChange={(e) => setLeadSearchQuery(e.target.value)}
-                    />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '50%',
+                      background: '#4f46e5',
+                      color: '#fff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <User size={18} />
                   </div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      className="pt-date-pill"
-                      style={{ fontSize: '11px', padding: '4px 8px' }}
-                      onClick={handleSelectAllFiltered}
-                    >
-                      Chọn tất cả
-                    </button>
-                    <button
-                      type="button"
-                      className="pt-date-pill"
-                      style={{ fontSize: '11px', padding: '4px 8px' }}
-                      onClick={handleDeselectAll}
-                    >
-                      Bỏ chọn
-                    </button>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#4338ca' }}>
+                      Đang đặt lịch kiểm tra đầu vào cho học viên
+                    </div>
+                    <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0f172a' }}>
+                      {pinnedLeads[0].fullName}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#475569' }}>
+                      📞 {pinnedLeads[0].phoneNumber}
+                      {pinnedLeads[0].email ? ` • ${pinnedLeads[0].email}` : ''}
+                    </div>
                   </div>
                 </div>
+                {pinnedLeads[0].targetSubject && (
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      padding: '4px 10px',
+                      borderRadius: '999px',
+                      background: '#ffffff',
+                      border: '1px solid #c7d2fe',
+                      color: '#4338ca',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {pinnedLeads[0].targetSubject}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Mode Selector Tabs */}
+                <div style={{ display: 'flex', gap: '8px', padding: '4px', background: '#f1f5f9', borderRadius: '10px' }}>
+                  <button
+                    type="button"
+                    className={`pt-view-toggle-btn ${activeTab === 'select_existing' ? 'active' : ''}`}
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => setActiveTab('select_existing')}
+                  >
+                    <User size={15} />
+                    Chọn từ danh sách Lead ({selectedLeadIds.length} đã chọn)
+                  </button>
+                  <button
+                    type="button"
+                    className={`pt-view-toggle-btn ${activeTab === 'direct_input' ? 'active' : ''}`}
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => setActiveTab('direct_input')}
+                  >
+                    <UserPlus size={15} />
+                    Nhập trực tiếp thí sinh mới
+                  </button>
+                </div>
 
-                {/* Scrollable Lead List */}
-                <div
-                  style={{
-                    maxHeight: '180px',
-                    overflowY: 'auto',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '10px',
-                    padding: '8px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '6px',
-                    background: '#f8fafc',
-                  }}
-                >
-                  {filteredLeads.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '16px', color: '#94a3b8', fontSize: '12.5px' }}>
-                      Không tìm thấy Lead nào phù hợp.
-                    </div>
-                  ) : (
-                    filteredLeads.map((lead) => {
-                      const isChecked = selectedLeadIds.includes(lead.id);
-                      return (
-                        <label
-                          key={lead.id}
+                {/* Selected Leads pinned chips (luôn thấy rõ học viên đã chọn sẵn từ route ?bookLeadId=...) */}
+                {activeTab === 'select_existing' && pinnedLeads.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      background: '#eef2ff',
+                      border: '1px solid #c7d2fe',
+                      fontSize: '12px',
+                    }}
+                  >
+                    <span style={{ fontWeight: 700, color: '#4338ca', marginRight: '2px' }}>Đã chọn:</span>
+                    {pinnedLeads.map((lead) => (
+                      <span
+                        key={lead.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '3px 8px',
+                          borderRadius: '999px',
+                          background: '#ffffff',
+                          border: '1px solid #c7d2fe',
+                          color: '#1e293b',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {lead.fullName} ({lead.phoneNumber})
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLead(lead.id)}
+                          aria-label={`Bỏ chọn ${lead.fullName}`}
                           style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '10px',
-                            padding: '8px 12px',
-                            borderRadius: '8px',
-                            background: isChecked ? 'rgba(124, 58, 237, 0.08)' : '#fff',
-                            border: `1px solid ${isChecked ? 'rgba(124, 58, 237, 0.3)' : '#e2e8f0'}`,
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#64748b',
                             cursor: 'pointer',
-                            transition: 'all 0.15s ease',
+                            padding: 0,
+                            display: 'inline-flex',
+                          }}
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* TAB 1: SELECT EXISTING LEADS (MULTI-SELECT) */}
+                {activeTab === 'select_existing' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                      <div style={{ position: 'relative', flex: 1 }}>
+                        <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                        <input
+                          type="text"
+                          className="pt-form-input"
+                          style={{ paddingLeft: '32px', height: '36px', fontSize: '13px' }}
+                          placeholder="Tìm kiếm Lead theo tên hoặc số điện thoại..."
+                          value={leadSearchQuery}
+                          onChange={(e) => setLeadSearchQuery(e.target.value)}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          className="pt-date-pill"
+                          style={{ fontSize: '11px', padding: '4px 8px' }}
+                          onClick={handleSelectAllFiltered}
+                        >
+                          Chọn tất cả
+                        </button>
+                        <button
+                          type="button"
+                          className="pt-date-pill"
+                          style={{ fontSize: '11px', padding: '4px 8px' }}
+                          onClick={handleDeselectAll}
+                        >
+                          Bỏ chọn
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Scrollable Lead List */}
+                    <div
+                      style={{
+                        maxHeight: '180px',
+                        overflowY: 'auto',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '10px',
+                        padding: '8px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
+                        background: '#f8fafc',
+                      }}
+                    >
+                      {filteredLeads.length === 0 ? (
+                        <div style={{ textAlign: 'center', padding: '16px', color: '#94a3b8', fontSize: '12.5px' }}>
+                          Không tìm thấy Lead nào phù hợp.
+                        </div>
+                      ) : (
+                        filteredLeads.map((lead) => {
+                          const isChecked = selectedLeadIds.includes(lead.id);
+                          return (
+                            <label
+                              key={lead.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '10px',
+                                padding: '8px 12px',
+                                borderRadius: '8px',
+                                background: isChecked ? 'rgba(124, 58, 237, 0.08)' : '#fff',
+                                border: `1px solid ${isChecked ? 'rgba(124, 58, 237, 0.3)' : '#e2e8f0'}`,
+                                cursor: 'pointer',
+                                transition: 'all 0.15s ease',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => handleToggleLead(lead.id)}
+                                style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--color-primary-royal)' }}
+                              />
+                              <div style={{ flex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div>
+                                  <strong style={{ fontSize: '13px', color: 'var(--text-heading)' }}>{lead.fullName}</strong>
+                                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginLeft: '8px' }}>
+                                    📞 {lead.phoneNumber}
+                                  </span>
+                                </div>
+                                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '12px', background: '#f1f5f9', color: '#475569', fontWeight: 600 }}>
+                                  {lead.targetSubject || lead.status}
+                                </span>
+                              </div>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: DIRECT INPUT NEW CANDIDATES */}
+                {activeTab === 'direct_input' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ fontSize: '12.5px', color: '#64748b' }}>
+                      Nhập thông tin thí sinh mới trực tiếp. Hệ thống sẽ tự động tạo hồ sơ Lead và xếp vào ca thi:
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '200px', overflowY: 'auto' }}>
+                      {newCandidates.map((c, idx) => (
+                        <div
+                          key={c.id}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: '1.2fr 1fr 1fr auto',
+                            gap: '8px',
+                            alignItems: 'center',
+                            padding: '8px',
+                            borderRadius: '8px',
+                            background: '#f8fafc',
+                            border: '1px solid #e2e8f0',
                           }}
                         >
                           <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => handleToggleLead(lead.id)}
-                            style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--color-primary-royal)' }}
+                            type="text"
+                            className="pt-form-input"
+                            style={{ height: '34px', fontSize: '12.5px' }}
+                            placeholder={`Họ và tên thí sinh #${idx + 1} *`}
+                            value={c.fullName}
+                            onChange={(e) => handleUpdateCandidate(c.id, 'fullName', e.target.value)}
+                            required={idx === 0}
                           />
-                          <div style={{ flex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div>
-                              <strong style={{ fontSize: '13px', color: 'var(--text-heading)' }}>{lead.fullName}</strong>
-                              <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginLeft: '8px' }}>
-                                📞 {lead.phoneNumber}
-                              </span>
-                            </div>
-                            <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '12px', background: '#f1f5f9', color: '#475569', fontWeight: 600 }}>
-                              {lead.targetSubject || lead.status}
-                            </span>
-                          </div>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: DIRECT INPUT NEW CANDIDATES */}
-            {activeTab === 'direct_input' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ fontSize: '12.5px', color: '#64748b' }}>
-                  Nhập thông tin thí sinh mới trực tiếp. Hệ thống sẽ tự động tạo hồ sơ Lead và xếp vào ca thi:
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '200px', overflowY: 'auto' }}>
-                  {newCandidates.map((c, idx) => (
-                    <div
-                      key={c.id}
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '1.2fr 1fr 1fr auto',
-                        gap: '8px',
-                        alignItems: 'center',
-                        padding: '8px',
-                        borderRadius: '8px',
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                      }}
-                    >
-                      <input
-                        type="text"
-                        className="pt-form-input"
-                        style={{ height: '34px', fontSize: '12.5px' }}
-                        placeholder={`Họ và tên thí sinh #${idx + 1} *`}
-                        value={c.fullName}
-                        onChange={(e) => handleUpdateCandidate(c.id, 'fullName', e.target.value)}
-                        required={idx === 0}
-                      />
-                      <input
-                        type="text"
-                        className="pt-form-input"
-                        style={{ height: '34px', fontSize: '12.5px' }}
-                        placeholder="SĐT 10 số *"
-                        value={c.phoneNumber}
-                        onChange={(e) => handleUpdateCandidate(c.id, 'phoneNumber', e.target.value)}
-                        required={idx === 0}
-                      />
-                      <input
-                        type="email"
-                        className="pt-form-input"
-                        style={{ height: '34px', fontSize: '12.5px' }}
-                        placeholder="Email (tùy chọn)"
-                        value={c.email}
-                        onChange={(e) => handleUpdateCandidate(c.id, 'email', e.target.value)}
-                      />
-                      {newCandidates.length > 1 && (
-                        <button
-                          type="button"
-                          className="pt-modal-close-btn"
-                          style={{ color: '#dc2626' }}
-                          onClick={() => handleRemoveCandidateRow(c.id)}
-                          title="Xóa dòng thí sinh này"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      )}
+                          <input
+                            type="text"
+                            className="pt-form-input"
+                            style={{ height: '34px', fontSize: '12.5px' }}
+                            placeholder="SĐT 10 số *"
+                            value={c.phoneNumber}
+                            onChange={(e) => handleUpdateCandidate(c.id, 'phoneNumber', e.target.value)}
+                            required={idx === 0}
+                          />
+                          <input
+                            type="email"
+                            className="pt-form-input"
+                            style={{ height: '34px', fontSize: '12.5px' }}
+                            placeholder="Email (tùy chọn)"
+                            value={c.email}
+                            onChange={(e) => handleUpdateCandidate(c.id, 'email', e.target.value)}
+                          />
+                          {newCandidates.length > 1 && (
+                            <button
+                              type="button"
+                              className="pt-modal-close-btn"
+                              style={{ color: '#dc2626' }}
+                              onClick={() => handleRemoveCandidateRow(c.id)}
+                              title="Xóa dòng thí sinh này"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
 
-                <button
-                  type="button"
-                  className="pt-btn-add-shift"
-                  style={{ alignSelf: 'flex-start', padding: '6px 12px' }}
-                  onClick={handleAddCandidateRow}
-                >
-                  <Plus size={13} /> Thêm người nữa vào ca này
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      className="pt-btn-add-shift"
+                      style={{ alignSelf: 'flex-start', padding: '6px 12px' }}
+                      onClick={handleAddCandidateRow}
+                    >
+                      <Plus size={13} /> Thêm người nữa vào ca này
+                    </button>
+                  </div>
+                )}
+              </>
             )}
 
             {/* Shift & Room Settings */}

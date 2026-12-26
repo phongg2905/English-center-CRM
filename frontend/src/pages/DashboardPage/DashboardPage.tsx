@@ -10,20 +10,21 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
-  Clock,
   CreditCard,
   Flame,
   GraduationCap,
-  MapPin,
   PhoneCall,
   Plus,
   RefreshCw,
+  Search,
+  MessageSquare,
+  ChevronLeft,
+  ChevronRight,
   School,
   Sparkles,
   Target,
   TrendingUp,
   Trophy,
-  UserCheck,
   UserPlus,
   Users,
   Wallet,
@@ -38,12 +39,24 @@ import { AcademicService } from '../../services/academic.service';
 import type {
   ExecutiveOverview,
   CapacityData,
+  ClassOccupancy,
   RevenueData,
   SalesConsultant,
 } from '../../types/analytics';
 import type { LeadStatsResponse, LeadWithDetails, LeadPipelineStage } from '../../types/lead';
 import type { PlacementTestWithDetails } from '../../types/placement-test';
-import type { ClassItem, ClassEnrollmentItem, ScheduleDays } from '../../types/academic';
+import type {
+  ClassItem,
+  ClassEnrollmentItem,
+  ScheduleDays,
+  EnrollmentRequestSummary,
+} from '../../types/academic';
+import { QuickBookModal } from '../PlacementTestPage/QuickBookModal';
+import { DashboardDrilldownModal } from './DashboardDrilldownModal';
+import { examQueueFor, examQueues, type ExamQueue } from '../../utils/examQueue';
+import { classesOn, teachingWeek } from '../../utils/teacherSchedule';
+import { collectPages } from '../../utils/collectPages';
+import { useDrilldown } from './useDrilldown';
 import './DashboardPage.css';
 
 /* =========================================================
@@ -68,27 +81,11 @@ const CLASS_STATUS_LABELS: Record<string, string> = {
   CANCELLED: 'Đã hủy',
 };
 
-const SCHEDULE_WEEKDAYS: Record<ScheduleDays, number[]> = {
-  MON_WED_FRI: [1, 3, 5],
-  TUE_THU_SAT: [2, 4, 6],
-  WEEKEND: [6, 0],
-};
-
 const SCHEDULE_LABELS: Record<ScheduleDays, string> = {
   MON_WED_FRI: 'Thứ 2 - 4 - 6',
   TUE_THU_SAT: 'Thứ 3 - 5 - 7',
   WEEKEND: 'Thứ 7 - CN',
 };
-
-const WEEKDAY_COLUMNS = [
-  { day: 1, short: 'T2', label: 'Thứ 2' },
-  { day: 2, short: 'T3', label: 'Thứ 3' },
-  { day: 3, short: 'T4', label: 'Thứ 4' },
-  { day: 4, short: 'T5', label: 'Thứ 5' },
-  { day: 5, short: 'T6', label: 'Thứ 6' },
-  { day: 6, short: 'T7', label: 'Thứ 7' },
-  { day: 0, short: 'CN', label: 'Chủ nhật' },
-];
 
 const NEAR_FULL_THRESHOLD = 80;
 const INACTIVE_CLASS_STATUSES = ['COMPLETED', 'CANCELLED'];
@@ -139,25 +136,21 @@ const getGreeting = (): string => {
   return 'Chào buổi tối';
 };
 
-const ROLE_CONFIG: Record<string, { label: string; subtitle: string; theme: string }> = {
+const ROLE_CONFIG: Record<string, { label: string; theme: string }> = {
   ADMIN: {
     label: 'Quản trị viên',
-    subtitle: 'Bức tranh điều hành tuyển sinh, tài chính và vận hành toàn trung tâm.',
     theme: 'theme-admin',
   },
   SALES: {
     label: 'Tư vấn tuyển sinh',
-    subtitle: 'Ưu tiên chăm sóc Lead, theo sát lịch Placement Test và lớp còn chỗ.',
     theme: 'theme-sales',
   },
   ACADEMIC: {
     label: 'Nhân viên Giáo vụ',
-    subtitle: 'Điều phối khảo thí đầu vào, chấm điểm và kiểm soát sĩ số lớp học.',
     theme: 'theme-academic',
   },
   TEACHER: {
     label: 'Giảng viên',
-    subtitle: 'Lịch giảng dạy trong tuần và tình hình các lớp bạn đang phụ trách.',
     theme: 'theme-teacher',
   },
 };
@@ -290,9 +283,7 @@ export const DashboardPage: React.FC = () => {
   const canOpenReports = hasRequiredRole(role, ROUTE_PERMISSIONS.reports);
   const canViewRevenue = hasRequiredRole(role, ACTION_PERMISSIONS.REVENUE_REPORT);
 
-  const [isLoading, setIsLoading] = useState(
-    () => !AnalyticsService.peekOverview() && !AcademicService.peekClasses()
-  );
+  const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -306,58 +297,94 @@ export const DashboardPage: React.FC = () => {
   const [capacity, setCapacity] = useState<CapacityData | null>(null);
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [enrollments, setEnrollments] = useState<ClassEnrollmentItem[]>([]);
+  const [enrollReqSummary, setEnrollReqSummary] = useState<EnrollmentRequestSummary | null>(null);
 
   // Interactive tabs cho từng role
   const [salesQueueTab, setSalesQueueTab] = useState<'ALL' | 'NEW' | 'CONTACTING'>('ALL');
-  const [academicExamTab, setAcademicExamTab] = useState<'PENDING_SCORE' | 'OVERDUE' | 'UPCOMING'>('PENDING_SCORE');
-  const [hasInitAcademicTab, setHasInitAcademicTab] = useState(false);
+  const [bookingLead, setBookingLead] = useState<LeadWithDetails | null>(null);
+  const [queueSearch, setQueueSearch] = useState('');
+  const [queuePage, setQueuePage] = useState(0);
+  const [examSelection, setExamSelection] = useState<ExamQueue | null>(null);
+  const [examSearch, setExamSearch] = useState('');
+  const [examPage, setExamPage] = useState(0);
+
+  const { drilldown, setDrilldown, closeDrilldown, drillRetryRef,
+    openLeadsDrilldown, openReceiptsDrilldown, openClassRosterDrilldown } = useDrilldown();
+
+  const toClassOccupancy = (c: ClassItem): ClassOccupancy => ({
+    classId: c.id,
+    classCode: c.classCode,
+    className: c.className,
+    timeSlot: c.timeSlot,
+    courseName: c.courseName || '',
+    room: c.room || '',
+    maxCapacity: c.maxCapacity,
+    currentEnrolled: c.currentEnrolled,
+    occupancyRate:
+      c.maxCapacity > 0 ? Math.round((c.currentEnrolled / c.maxCapacity) * 1000) / 10 : 0,
+    status: c.status,
+  });
 
   const todayISO = toLocalISODate(new Date());
-  const todayWeekday = new Date().getDay();
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [teacherQueue, setTeacherQueue] = useState<ExamQueue | null>(null);
 
   const loadData = useCallback(
     async (forceRefresh = false) => {
       if (!user) return;
       if (forceRefresh) {
         setIsRefreshing(true);
-      } else if (!AnalyticsService.peekOverview() && !AcademicService.peekClasses()) {
+      } else {
         setIsLoading(true);
       }
       setLoadError(null);
 
       const jobs: Promise<unknown>[] = [];
+      const testFilter = isSales ? {
+        assignedSalesId: user.id,
+        startDate: toLocalISODate(new Date()),
+        attendanceStatus: 'SCHEDULED' as const,
+      } : {};
+      jobs.push(collectPages(async (page) => {
+        const result = await PlacementTestService.getTests(
+          { page, limit: 100, sortBy: 'test_date', sortOrder: 'ASC', ...testFilter },
+          { forceRefresh }
+        );
+        return { items: result.tests, totalPages: result.totalPages };
+      }).then(setTests));
       if (isTeacher) {
         jobs.push(AcademicService.getClasses(undefined, { forceRefresh }).then(setClasses));
         jobs.push(AcademicService.getEnrollments(undefined, { forceRefresh }).then(setEnrollments));
-        jobs.push(
-          PlacementTestService.getTests(
-            { limit: 100, sortBy: 'test_date', sortOrder: 'ASC' },
-            { forceRefresh }
-          ).then((r) => setTests(r.tests))
-        );
       } else {
-        jobs.push(AnalyticsService.getOverview({ forceRefresh }).then(setOverview));
+        if (isAdmin) jobs.push(AnalyticsService.getOverview({ forceRefresh }).then(setOverview));
         jobs.push(AnalyticsService.getClassOccupancy(undefined, { forceRefresh }).then(setCapacity));
-        jobs.push(
-          PlacementTestService.getTests({ limit: 100, sortBy: 'test_date', sortOrder: 'ASC' }).then(
-            (r) => setTests(r.tests)
-          )
-        );
 
         if (isAdmin) {
           jobs.push(LeadService.getStats().then(setLeadStats));
           jobs.push(AnalyticsService.getRevenue({ period: 'month' }, { forceRefresh }).then(setRevenueData));
           jobs.push(AnalyticsService.getLeaderboard({ limit: 5 }, { forceRefresh }).then(setLeaderboard));
+          jobs.push(
+            AcademicService.getEnrollmentRequests({ status: 'OPEN' })
+              .then((r) => setEnrollReqSummary(r.summary))
+          );
+        } else if (isAcademic) {
+          jobs.push(
+            AcademicService.getEnrollmentRequests({ status: 'OPEN' })
+              .then((r) => setEnrollReqSummary(r.summary))
+          );
         } else if (isSales) {
           jobs.push(
-            LeadService.getLeads(
-              { assignedSalesId: user.id, limit: 100, sortBy: 'updated_at', sortOrder: 'ASC' },
-              { forceRefresh }
-            ).then((r) => setMyLeads(r.leads))
+            collectPages(async (page) => {
+              const result = await LeadService.getLeads(
+                { page, assignedSalesId: user.id, limit: 100, sortBy: 'updated_at', sortOrder: 'ASC' },
+                { forceRefresh }
+              );
+              return { items: result.leads, totalPages: result.totalPages };
+            }).then(setMyLeads)
           );
           jobs.push(AnalyticsService.getLeaderboard({ limit: 5 }, { forceRefresh }).then(setLeaderboard));
-        } else if (isAcademic) {
-          jobs.push(LeadService.getStats().then(setLeadStats));
+
         }
       }
 
@@ -377,74 +404,36 @@ export const DashboardPage: React.FC = () => {
 
   /* ---------- Số liệu dẫn xuất ---------- */
   const relevantTests = useMemo(
-    () => (isSales ? tests.filter((t) => t.assignedSalesId === user?.id) : tests),
-    [tests, isSales, user?.id]
+    () => isSales ? tests.filter(t => t.assignedSalesId === user?.id)
+      : isTeacher ? tests.filter(t => t.examinerId === user?.id) : tests,
+    [tests, isSales, isTeacher, user?.id]
   );
 
-  const upcomingTests = useMemo(
-    () =>
-      relevantTests
-        .filter((t) => t.attendanceStatus === 'SCHEDULED' && t.testDate.split('T')[0] >= todayISO)
-        .sort((a, b) => (a.testDate + a.timeSlot).localeCompare(b.testDate + b.timeSlot)),
-    [relevantTests, todayISO]
-  );
-
-  const overdueTests = useMemo(
-    () =>
-      relevantTests
-        .filter((t) => t.attendanceStatus === 'SCHEDULED' && t.testDate.split('T')[0] < todayISO)
-        .sort((a, b) => (a.testDate + a.timeSlot).localeCompare(b.testDate + b.timeSlot)),
-    [relevantTests, todayISO]
-  );
-
-  const pendingScoreTests = useMemo(
-    () =>
-      relevantTests.filter(
-        (t) =>
-          t.attendanceStatus === 'PRESENT' &&
-          (t.overallScore === null || t.overallScore === undefined)
-      ),
-    [relevantTests]
-  );
-
-  // Tự chọn tab có việc ưu tiên nhất cho Giáo vụ lần đầu tải xong
-  useEffect(() => {
-    if (!isAcademic || isLoading || hasInitAcademicTab) return;
-    if (pendingScoreTests.length > 0) {
-      setAcademicExamTab('PENDING_SCORE');
-    } else if (overdueTests.length > 0) {
-      setAcademicExamTab('OVERDUE');
-    } else {
-      setAcademicExamTab('UPCOMING');
+  const examLists = useMemo(() => {
+    const groups: Record<ExamQueue, PlacementTestWithDetails[]> = {
+      PENDING_SCORE: [], OVERDUE: [], UPCOMING: [],
+    };
+    for (const test of relevantTests) {
+      const queue = examQueueFor(test, todayISO);
+      if (queue) groups[queue].push(test);
     }
-    setHasInitAcademicTab(true);
-  }, [isAcademic, isLoading, hasInitAcademicTab, pendingScoreTests.length, overdueTests.length]);
+    return groups;
+  }, [relevantTests, todayISO]);
+  const { PENDING_SCORE: pendingScoreTests, OVERDUE: overdueTests, UPCOMING: upcomingTests } = examLists;
 
   const activeCapacityClasses = useMemo(
     () => (capacity?.classes || []).filter((c) => !INACTIVE_CLASS_STATUSES.includes(c.status)),
     [capacity]
   );
 
+  const totalSeats = activeCapacityClasses.reduce((sum, c) => sum + c.maxCapacity, 0);
+  const totalEnrolledSeats = activeCapacityClasses.reduce((sum, c) => sum + c.currentEnrolled, 0);
+  const fillPct = totalSeats ? Number((100 * totalEnrolledSeats / totalSeats).toFixed(1)) : 0;
+
   const nearFullClasses = useMemo(
     () => activeCapacityClasses.filter((c) => c.occupancyRate >= NEAR_FULL_THRESHOLD),
     [activeCapacityClasses]
   );
-
-  const classStatusBreakdown = useMemo(() => {
-    const stats = { open: 0, inProgress: 0, nearFull: 0, full: 0 };
-    activeCapacityClasses.forEach((c) => {
-      if (c.status === 'FULL' || c.occupancyRate >= 100) {
-        stats.full += 1;
-      } else if (c.occupancyRate >= NEAR_FULL_THRESHOLD) {
-        stats.nearFull += 1;
-      } else if (c.status === 'IN_PROGRESS') {
-        stats.inProgress += 1;
-      } else {
-        stats.open += 1;
-      }
-    });
-    return stats;
-  }, [activeCapacityClasses]);
 
   // SALES metrics
   const myStageCounts = useMemo(() => {
@@ -476,9 +465,12 @@ export const DashboardPage: React.FC = () => {
   );
 
   const filteredSalesQueue = useMemo(() => {
-    if (salesQueueTab === 'ALL') return followUpLeads;
-    return followUpLeads.filter((l) => l.pipelineStage === salesQueueTab);
-  }, [followUpLeads, salesQueueTab]);
+    const q = queueSearch.trim().toLocaleLowerCase('vi');
+    return followUpLeads.filter(lead =>
+      (salesQueueTab === 'ALL' || lead.pipelineStage === salesQueueTab) &&
+      (!q || [lead.fullName, lead.phoneNumber, lead.interest].some(text => text.toLocaleLowerCase('vi').includes(q)))
+    );
+  }, [followUpLeads, salesQueueTab, queueSearch]);
 
   // TEACHER metrics
   const activeTeacherClasses = useMemo(
@@ -487,27 +479,19 @@ export const DashboardPage: React.FC = () => {
   );
 
   const todayClasses = useMemo(
-    () =>
-      activeTeacherClasses
-        .filter(
-          (c) =>
-            c.status !== 'PLANNING' &&
-            (c.startDate ? c.startDate.split('T')[0] <= todayISO : true) &&
-            (SCHEDULE_WEEKDAYS[c.scheduleDays] || []).includes(todayWeekday)
-        )
-        .sort((a, b) => (a.timeSlot || '').localeCompare(b.timeSlot || '')),
-    [activeTeacherClasses, todayISO, todayWeekday]
+    () => classesOn(activeTeacherClasses, todayISO),
+    [activeTeacherClasses, todayISO]
   );
 
-  const activeStudentCount = useMemo(
-    () => enrollments.filter((e) => e.status === 'ENROLLED').length,
-    [enrollments]
-  );
+  const activeStudents = useMemo(() => {
+    const ids = new Set(activeTeacherClasses.map(cls => cls.id));
+    return enrollments.filter(e => e.status === 'ENROLLED' && ids.has(e.classId));
+  }, [activeTeacherClasses, enrollments]);
 
   /* ---------- KPI theo vai trò ---------- */
   const kpis: KpiCardProps[] = useMemo(() => {
     if (isTeacher) {
-      const assignedPendingCount = upcomingTests.length + pendingScoreTests.length;
+      const assignedPending = [...pendingScoreTests, ...overdueTests, ...upcomingTests];
       return [
         {
           id: 'kpi-teacher-classes',
@@ -516,16 +500,32 @@ export const DashboardPage: React.FC = () => {
           hint: `${classes.length} tổng số lớp được giao`,
           icon: <School size={17} />,
           tone: 'indigo',
-          onClick: () => navigate('/classes'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'CLASSES',
+              title: 'Các lớp đang phụ trách',
+              subtitle: `${activeTeacherClasses.length} lớp đang hoạt động`,
+              items: activeTeacherClasses.map(toClassOccupancy),
+              actionTo: '/classes',
+              actionLabel: 'Mở trang Lớp học',
+            }),
         },
         {
           id: 'kpi-teacher-students',
-          label: 'Học viên đang học',
-          value: activeStudentCount,
+          label: 'Lượt học viên đang học',
+          value: activeStudents.length,
           hint: 'Trong các lớp bạn phụ trách',
           icon: <Users size={17} />,
           tone: 'sky',
-          onClick: () => navigate('/students'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'STUDENTS',
+              title: 'Học viên đang theo học',
+              subtitle: 'Toàn bộ học viên đang học trong các lớp bạn phụ trách',
+              items: activeStudents,
+              actionTo: '/students?scope=active',
+              actionLabel: 'Mở trang Học viên',
+            }),
         },
         {
           id: 'kpi-teacher-today',
@@ -534,54 +534,91 @@ export const DashboardPage: React.FC = () => {
           hint: todayClasses[0] ? `Sớm nhất: ${todayClasses[0].timeSlot}` : 'Hôm nay không có lịch dạy',
           icon: <CalendarClock size={17} />,
           tone: 'amber',
+          onClick: () =>
+            setDrilldown({
+              kind: 'CLASSES',
+              title: 'Ca dạy hôm nay',
+              subtitle: new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }),
+              items: todayClasses.map(toClassOccupancy),
+              actionTo: '/classes',
+              actionLabel: 'Mở trang Lớp học',
+            }),
         },
         {
           id: 'kpi-teacher-tests',
-          label: 'Test đầu vào được giao',
-          value: assignedPendingCount,
-          hint:
-            pendingScoreTests.length > 0
-              ? `${pendingScoreTests.length} bài chờ nhập điểm · ${upcomingTests.length} ca sắp thi`
-              : upcomingTests[0]
-                ? `Gần nhất: ${formatShortDate(upcomingTests[0].testDate)} · ${upcomingTests[0].timeSlot}`
-                : 'Chưa có lịch test được giao',
+          label: 'Lượt thi cần xử lý',
+          value: assignedPending.length,
+          hint: pendingScoreTests.length + ' chờ chấm · ' + overdueTests.length + ' quá hạn',
           icon: <ClipboardCheck size={17} />,
           tone: 'emerald',
-          onClick: () => navigate('/tests'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'TESTS',
+              title: 'Lượt thi cần xử lý',
+              subtitle: `${pendingScoreTests.length} chờ chấm · ${overdueTests.length} quá hạn · ${upcomingTests.length} sắp thi`,
+              items: assignedPending,
+              actionTo: '/tests?queue=ASSIGNED',
+              actionLabel: 'Mở trang Khảo thí',
+            }),
         },
       ];
     }
 
     if (isSales) {
       const total = myLeads.length;
+      const active = total - myStageCounts.LOST - myStageCounts.ENROLLED;
       const rate = total > 0 ? ((myStageCounts.ENROLLED / total) * 100).toFixed(1) : '0.0';
       return [
         {
           id: 'kpi-sales-leads',
           label: 'Lead tôi phụ trách',
           value: total,
-          hint: `${total - myStageCounts.LOST} đang hoạt động`,
+          hint: `${active} đang theo dõi`,
           icon: <Users size={17} />,
           tone: 'indigo',
-          onClick: () => navigate('/leads'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'LEADS',
+              title: 'Lead tôi phụ trách',
+              subtitle: `${total} khách hàng tiềm năng (${active} đang theo dõi)`,
+              items: myLeads,
+              actionTo: '/leads',
+              actionLabel: 'Mở trang Leads',
+            }),
         },
         {
           id: 'kpi-sales-followup',
           label: 'Cần chăm sóc ngay',
           value: followUpLeads.length,
-          hint: `${myStageCounts.NEW} lead mới chưa gọi`,
+          hint: `${myStageCounts.NEW} lead mới`,
           icon: <PhoneCall size={17} />,
           tone: 'rose',
-          onClick: () => navigate('/leads'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'LEADS',
+              title: 'Lead cần chăm sóc ngay',
+              subtitle: `${myStageCounts.NEW} lead mới • ${myStageCounts.CONTACTING} đang tư vấn`,
+              items: followUpLeads,
+              actionTo: '/leads',
+              actionLabel: 'Mở trang Leads',
+            }),
         },
         {
           id: 'kpi-sales-tests',
-          label: 'Đã hẹn Placement Test',
-          value: myStageCounts.TEST_SCHEDULED,
-          hint: `${upcomingTests.length} ca thi sắp diễn ra`,
+          label: 'Lịch thi sắp tới',
+          value: upcomingTests.length,
+          hint: myStageCounts.TEST_SCHEDULED + ' lead ở bước hẹn thi',
           icon: <ClipboardList size={17} />,
           tone: 'amber',
-          onClick: () => navigate('/tests'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'TESTS',
+              title: 'Lịch thi đầu vào của khách hàng',
+              subtitle: 'Các ca đã đặt từ hôm nay',
+              items: upcomingTests,
+              actionTo: '/tests',
+              actionLabel: 'Mở trang Khảo thí',
+            }),
         },
         {
           id: 'kpi-sales-enrolled',
@@ -590,7 +627,15 @@ export const DashboardPage: React.FC = () => {
           hint: `Tỷ lệ chuyển đổi ${rate}%`,
           icon: <Target size={17} />,
           tone: 'emerald',
-          onClick: () => navigate('/students'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'LEADS',
+              title: 'Lead đã chốt nhập học',
+              subtitle: `Tỷ lệ chuyển đổi cá nhân: ${rate}%`,
+              items: myLeads.filter((l) => l.pipelineStage === 'ENROLLED'),
+              actionTo: '/leads?stage=ENROLLED',
+              actionLabel: 'Xem lead nhập học',
+            }),
         },
       ];
     }
@@ -599,12 +644,20 @@ export const DashboardPage: React.FC = () => {
       return [
         {
           id: 'kpi-academic-score',
-          label: 'Bài test chờ chấm điểm',
+          label: 'Bài chờ chấm',
           value: pendingScoreTests.length,
           hint: 'Thí sinh đã dự thi, cần nhập điểm',
           icon: <ClipboardCheck size={17} />,
           tone: 'rose',
-          onClick: () => navigate('/tests'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'TESTS',
+              title: 'Bài test chờ chấm điểm',
+              subtitle: 'Thí sinh đã dự thi nhưng chưa có điểm tổng',
+              items: pendingScoreTests,
+              actionTo: '/tests?queue=PENDING_SCORE',
+              actionLabel: 'Chấm điểm',
+            }),
         },
         {
           id: 'kpi-academic-overdue',
@@ -613,27 +666,51 @@ export const DashboardPage: React.FC = () => {
           hint: 'Đã qua ngày thi chưa chốt trạng thái',
           icon: <AlertCircle size={17} />,
           tone: 'amber',
-          onClick: () => navigate('/tests'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'TESTS',
+              title: 'Ca test quá hạn điểm danh',
+              subtitle: 'Cần cập nhật Có mặt / Vắng mặt',
+              items: overdueTests,
+              actionTo: '/tests?queue=OVERDUE',
+              actionLabel: 'Điểm danh',
+            }),
         },
         {
           id: 'kpi-academic-upcoming',
-          label: 'Ca test sắp diễn ra',
+          label: 'Lượt thi sắp tới',
           value: upcomingTests.length,
           hint: upcomingTests[0]
             ? `Gần nhất: ${formatShortDate(upcomingTests[0].testDate)} · ${upcomingTests[0].timeSlot}`
             : 'Chưa có lịch thi mới',
           icon: <CalendarClock size={17} />,
           tone: 'indigo',
-          onClick: () => navigate('/tests'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'TESTS',
+              title: 'Ca Placement Test sắp diễn ra',
+              subtitle: `${upcomingTests.length} lịch thi đang chờ`,
+              items: upcomingTests,
+              actionTo: '/tests?queue=UPCOMING',
+              actionLabel: 'Xem lịch thi',
+            }),
         },
         {
           id: 'kpi-academic-occupancy',
           label: 'Tỷ lệ lấp đầy lớp',
-          value: `${Number(capacity?.overallOccupancyRate ?? overview?.averageOccupancyRate ?? 0).toFixed(1)}%`,
-          hint: `${activeCapacityClasses.length} lớp mở · ${nearFullClasses.length} lớp sắp đầy`,
+          value: `${fillPct.toFixed(1)}%`,
+          hint: `${activeCapacityClasses.length} lớp mở · ${nearFullClasses.length} lớp từ 80%`,
           icon: <School size={17} />,
           tone: 'emerald',
-          onClick: () => navigate('/classes'),
+          onClick: () =>
+            setDrilldown({
+              kind: 'CLASSES',
+              title: 'Tỷ lệ lấp đầy các lớp đang hoạt động',
+              subtitle: `${activeCapacityClasses.length} lớp mở • ${nearFullClasses.length} lớp lấp đầy ≥ ${NEAR_FULL_THRESHOLD}%`,
+              items: [...activeCapacityClasses].sort((a, b) => b.occupancyRate - a.occupancyRate),
+              actionTo: '/classes',
+              actionLabel: 'Mở trang Lớp học',
+            }),
         },
       ];
     }
@@ -649,7 +726,13 @@ export const DashboardPage: React.FC = () => {
               hint: `${overview?.totalTransactions ?? 0} giao dịch · ${formatVnd(overview?.totalRevenue)}`,
               icon: <Wallet size={17} />,
               tone: 'emerald' as const,
-              onClick: () => navigate('/reports'),
+              onClick: () =>
+                void openReceiptsDrilldown({
+                  title: 'Tất cả biên lai thu học phí',
+                  subtitle: `${overview?.totalTransactions ?? 0} giao dịch • Tổng thực thu ${formatVnd(overview?.totalRevenue)}`,
+                  actionTo: '/reports?tab=revenue',
+                  actionLabel: 'Mở Báo cáo doanh thu',
+                }),
             },
           ]
         : []),
@@ -660,7 +743,14 @@ export const DashboardPage: React.FC = () => {
         hint: `+${overview?.newLeadsThisMonth ?? 0} lead mới trong tháng`,
         icon: <Users size={17} />,
         tone: 'indigo',
-        onClick: () => navigate('/leads'),
+        onClick: () =>
+          void openLeadsDrilldown({
+            title: 'Toàn bộ Lead tuyển sinh',
+            subtitle: `${overview?.totalLeads ?? 0} Lead trong hệ thống (+${overview?.newLeadsThisMonth ?? 0} mới tháng này)`,
+            totalCountHint: overview?.totalLeads,
+            actionTo: '/leads',
+            actionLabel: 'Mở trang Leads',
+          }),
       },
       {
         id: 'kpi-admin-conversion',
@@ -669,16 +759,32 @@ export const DashboardPage: React.FC = () => {
         hint: `${overview?.totalEnrolled ?? 0} học viên đã ghi danh`,
         icon: <TrendingUp size={17} />,
         tone: 'violet',
-        onClick: () => navigate('/reports'),
+        onClick: () =>
+          void openLeadsDrilldown({
+            title: 'Danh sách Lead đã nhập học',
+            subtitle: `Tỷ lệ chốt toàn hệ thống: ${Number(overview?.conversionRate ?? 0).toFixed(1)}%`,
+            pipelineStage: 'ENROLLED',
+            totalCountHint: overview?.totalEnrolled,
+            actionTo: '/leads',
+            actionLabel: 'Mở trang Leads',
+          }),
       },
       {
         id: 'kpi-admin-classes',
         label: 'Lớp đang hoạt động',
-        value: overview?.activeClassesCount ?? activeCapacityClasses.length,
-        hint: `Lấp đầy TB ${Number(capacity?.overallOccupancyRate ?? overview?.averageOccupancyRate ?? 0).toFixed(1)}%`,
+        value: activeCapacityClasses.length,
+        hint: `Lấp đầy TB ${fillPct.toFixed(1)}%`,
         icon: <School size={17} />,
         tone: 'sky',
-        onClick: () => navigate('/classes'),
+        onClick: () =>
+          setDrilldown({
+            kind: 'CLASSES',
+            title: 'Danh sách lớp học đang hoạt động',
+            subtitle: `Lấp đầy trung bình: ${fillPct.toFixed(1)}%`,
+            items: [...activeCapacityClasses].sort((a, b) => b.occupancyRate - a.occupancyRate),
+            actionTo: '/classes',
+            actionLabel: 'Mở trang Lớp học',
+          }),
       },
     ];
   }, [
@@ -686,21 +792,23 @@ export const DashboardPage: React.FC = () => {
     isSales,
     isAcademic,
     canViewRevenue,
-    navigate,
     overview,
-    capacity,
+    fillPct,
     classes.length,
-    activeTeacherClasses.length,
-    activeStudentCount,
+    activeTeacherClasses,
+    activeStudents,
     todayClasses,
-    myLeads.length,
+    myLeads,
     myStageCounts,
-    followUpLeads.length,
+    followUpLeads,
     upcomingTests,
-    pendingScoreTests.length,
-    overdueTests.length,
-    activeCapacityClasses.length,
-    nearFullClasses.length,
+    pendingScoreTests,
+    overdueTests,
+    activeCapacityClasses,
+    nearFullClasses,
+    setDrilldown,
+    openLeadsDrilldown,
+    openReceiptsDrilldown,
   ]);
 
   /* ---------- Thao tác nhanh trên Header ---------- */
@@ -709,12 +817,12 @@ export const DashboardPage: React.FC = () => {
       id: 'qa-add-lead',
       label: 'Thêm Lead',
       icon: <Plus size={14} />,
-      to: '/leads',
+      to: '/leads?create=1',
       primary: isSales || isAdmin,
     },
     canOpenTests && !isAdmin && {
       id: 'qa-tests',
-      label: 'Lịch Placement Test',
+      label: 'Lịch thi',
       icon: <CalendarClock size={14} />,
       to: '/tests',
     },
@@ -722,7 +830,7 @@ export const DashboardPage: React.FC = () => {
       id: 'qa-classes',
       label: isAcademic ? 'Mở lớp mới' : 'Lớp học',
       icon: <School size={14} />,
-      to: '/classes',
+      to: isAcademic ? '/classes?create=1' : '/classes',
       primary: isAcademic,
     },
     isTeacher && {
@@ -776,10 +884,21 @@ export const DashboardPage: React.FC = () => {
       title: string;
       meta: string;
       badge: string;
-      to: string;
+      onClick: () => void;
     }> = [];
 
     const newLeadsCount = leadStats?.byStage?.NEW ?? 0;
+    if (enrollReqSummary && enrollReqSummary.totalOpenCount > 0) {
+      adminAlerts.push({
+        key: 'a-enroll-req',
+        icon: <GraduationCap size={15} />,
+        tone: 'indigo',
+        title: `${enrollReqSummary.totalOpenCount} học viên đang chờ Giáo vụ duyệt / xếp lớp`,
+        meta: `${enrollReqSummary.pendingApprovalCount} chờ xác nhận lớp • ${enrollReqSummary.awaitingPlacementCount} chờ xếp lớp`,
+        badge: 'Nhập học',
+        onClick: () => navigate('/students?tab=REQUESTS'),
+      });
+    }
     if (newLeadsCount > 0) {
       adminAlerts.push({
         key: 'a-new',
@@ -788,7 +907,13 @@ export const DashboardPage: React.FC = () => {
         title: `${newLeadsCount} lead mới chưa được liên hệ`,
         meta: 'Cần phân bổ tư vấn viên gọi sớm để tối ưu tỷ lệ chốt',
         badge: 'Ưu tiên',
-        to: '/leads',
+        onClick: () =>
+          void openLeadsDrilldown({
+            title: 'Lead mới chưa được liên hệ',
+            subtitle: `${newLeadsCount} khách hàng đang ở giai đoạn Lead mới`,
+            pipelineStage: 'NEW',
+            totalCountHint: newLeadsCount,
+          }),
       });
     }
     if (pendingScoreTests.length > 0) {
@@ -799,7 +924,15 @@ export const DashboardPage: React.FC = () => {
         title: `${pendingScoreTests.length} bài thi thử đang chờ nhập điểm`,
         meta: 'Thí sinh đã dự thi, cần hoàn tất điểm để tư vấn lộ trình',
         badge: 'Khảo thí',
-        to: '/tests',
+        onClick: () =>
+          setDrilldown({
+            kind: 'TESTS',
+            title: 'Bài test đang chờ nhập điểm',
+            subtitle: 'Thí sinh đã dự thi, cần hoàn tất điểm 4 kỹ năng',
+            items: pendingScoreTests,
+            actionTo: '/tests',
+            actionLabel: 'Mở trang Khảo thí',
+          }),
       });
     }
     if (overdueTests.length > 0) {
@@ -810,7 +943,15 @@ export const DashboardPage: React.FC = () => {
         title: `${overdueTests.length} ca test quá hạn chưa điểm danh`,
         meta: 'Giáo vụ cần cập nhật Có mặt / Vắng mặt',
         badge: 'Điểm danh',
-        to: '/tests',
+        onClick: () =>
+          setDrilldown({
+            kind: 'TESTS',
+            title: 'Ca test quá hạn chưa điểm danh',
+            subtitle: 'Giáo vụ cần cập nhật Có mặt / Vắng mặt',
+            items: overdueTests,
+            actionTo: '/tests',
+            actionLabel: 'Mở trang Khảo thí',
+          }),
       });
     }
     if (nearFullClasses.length > 0) {
@@ -821,7 +962,15 @@ export const DashboardPage: React.FC = () => {
         title: `${nearFullClasses.length} lớp đã lấp đầy ≥ ${NEAR_FULL_THRESHOLD}%`,
         meta: nearFullClasses.slice(0, 3).map((c) => c.classCode).join(', '),
         badge: 'Mở thêm lớp',
-        to: '/classes',
+        onClick: () =>
+          setDrilldown({
+            kind: 'CLASSES',
+            title: `Lớp sắp đầy (≥ ${NEAR_FULL_THRESHOLD}%)`,
+            subtitle: 'Cân nhắc mở thêm lớp mới cùng khóa học',
+            items: [...nearFullClasses].sort((a, b) => b.occupancyRate - a.occupancyRate),
+            actionTo: '/classes',
+            actionLabel: 'Mở trang Lớp học',
+          }),
       });
     }
     if (upcomingTests.length > 0) {
@@ -832,7 +981,15 @@ export const DashboardPage: React.FC = () => {
         title: `${upcomingTests.length} ca Placement Test sắp diễn ra`,
         meta: `Gần nhất: ${formatShortDate(upcomingTests[0].testDate)} · ${upcomingTests[0].timeSlot}`,
         badge: 'Lịch thi',
-        to: '/tests',
+        onClick: () =>
+          setDrilldown({
+            kind: 'TESTS',
+            title: 'Ca Placement Test sắp diễn ra',
+            subtitle: `${upcomingTests.length} ca thi đang chờ`,
+            items: upcomingTests,
+            actionTo: '/tests',
+            actionLabel: 'Mở trang Khảo thí',
+          }),
       });
     }
 
@@ -862,7 +1019,7 @@ export const DashboardPage: React.FC = () => {
                 : 'Theo dõi thu học phí theo tháng'
             }
             icon={<Wallet size={15} />}
-            action={{ label: 'Chi tiết báo cáo', onClick: () => navigate('/reports') }}
+            action={{ label: 'Xem báo cáo', onClick: () => navigate('/reports?tab=revenue') }}
           >
             {periods.length === 0 ? (
               <div className="dash-empty compact">
@@ -873,19 +1030,30 @@ export const DashboardPage: React.FC = () => {
               <>
                 <div className="dash-bar-chart">
                   {periods.map((p) => {
-                    const heightPct = Math.max(10, Math.round((p.revenue / maxRev) * 100));
+                    const heightPct = (p.revenue / maxRev) * 100;
                     return (
-                      <div key={p.period} className="dash-bar-col">
+                      <button
+                        key={p.period}
+                        type="button"
+                        className="dash-bar-col clickable"
+                        onClick={() =>
+                          void openReceiptsDrilldown({
+                            title: `Biên lai doanh thu tháng ${formatPeriodLabel(p.period)}`,
+                            subtitle: `${p.transactionCount} giao dịch • Tổng thực thu ${formatVnd(p.revenue)}`,
+                            periodLabel: p.period,
+                          })
+                        }
+                        title={`Xem ${p.transactionCount} biên lai kỳ ${p.period} (${formatVnd(p.revenue)})`}
+                      >
                         <span className="dash-bar-val">{formatCompactVnd(p.revenue)}</span>
                         <div className="dash-bar-track">
                           <div
                             className="dash-bar-fill"
                             style={{ height: `${heightPct}%` }}
-                            title={`${p.period}: ${formatVnd(p.revenue)} (${p.transactionCount} GD)`}
                           />
                         </div>
                         <span className="dash-bar-label">{formatPeriodLabel(p.period)}</span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -893,12 +1061,23 @@ export const DashboardPage: React.FC = () => {
                 {revenueData?.byPaymentMethod && revenueData.byPaymentMethod.length > 0 && (
                   <div className="dash-payment-strip">
                     {revenueData.byPaymentMethod.map((pm) => (
-                      <div key={pm.paymentMethod} className="dash-payment-chip">
+                      <button
+                        key={pm.paymentMethod}
+                        type="button"
+                        className="dash-payment-chip clickable"
+                        onClick={() =>
+                          void openReceiptsDrilldown({
+                            title: `Biên lai: ${pm.methodName}`,
+                            subtitle: `${pm.transactionCount} giao dịch (${pm.percentage.toFixed(1)}%) • ${formatVnd(pm.amount)}`,
+                            paymentMethod: pm.paymentMethod,
+                          })
+                        }
+                      >
                         <CreditCard size={13} />
                         <span className="dash-payment-name">{pm.methodName}</span>
                         <strong>{pm.percentage.toFixed(0)}%</strong>
                         <span className="dash-payment-amt">({formatCompactVnd(pm.amount)})</span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -923,7 +1102,7 @@ export const DashboardPage: React.FC = () => {
                     <button
                       type="button"
                       className="dash-task-item"
-                      onClick={() => navigate(item.to)}
+                      onClick={item.onClick}
                     >
                       <span className={`dash-task-icon tone-${item.tone}`}>{item.icon}</span>
                       <span className="dash-task-body">
@@ -966,7 +1145,14 @@ export const DashboardPage: React.FC = () => {
                       max={stageTotal}
                       color={STAGE_META[s].color}
                       right={`${count} (${pct}%)`}
-                      onClick={() => navigate('/leads')}
+                      onClick={() =>
+                        void openLeadsDrilldown({
+                          title: `Phễu tuyển sinh: ${STAGE_META[s].label}`,
+                          subtitle: `${count} Lead (${pct}% tổng phễu)`,
+                          pipelineStage: s,
+                          totalCountHint: count,
+                        })
+                      }
                     />
                   );
                 })}
@@ -978,7 +1164,7 @@ export const DashboardPage: React.FC = () => {
           <Panel
             title="Xếp hạng tư vấn viên"
             icon={<Trophy size={15} />}
-            action={{ label: 'Xem thêm', onClick: () => navigate('/reports') }}
+            action={{ label: 'Xem thêm', onClick: () => navigate('/reports?tab=leaderboard') }}
           >
             {leaderboard.length === 0 ? (
               <div className="dash-empty compact">
@@ -988,7 +1174,21 @@ export const DashboardPage: React.FC = () => {
             ) : (
               <div className="dash-leaderboard-list">
                 {leaderboard.slice(0, 4).map((rep, idx) => (
-                  <div key={rep.consultantId} className="dash-leader-row">
+                  <button
+                    key={rep.consultantId}
+                    type="button"
+                    className="dash-leader-row clickable"
+                    onClick={() =>
+                      void openLeadsDrilldown({
+                        title: `Tư vấn viên: ${rep.consultantName}`,
+                        subtitle: rep.consultantEmail || `Hạng #${idx + 1} toàn trung tâm`,
+                        assignedSalesId: rep.consultantId,
+                        consultant: rep,
+                        totalCountHint: rep.totalLeadsAssigned,
+                      })
+                    }
+                    title={`Xem danh sách Lead và hiệu suất của ${rep.consultantName}`}
+                  >
                     <span className={`dash-rank-pill rank-${idx + 1}`}>#{idx + 1}</span>
                     <div className="dash-leader-info">
                       <div className="dash-leader-name">{rep.consultantName}</div>
@@ -997,7 +1197,7 @@ export const DashboardPage: React.FC = () => {
                       </div>
                     </div>
                     <div className="dash-leader-rev">{formatCompactVnd(rep.totalRevenueGenerated)}</div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -1031,7 +1231,7 @@ export const DashboardPage: React.FC = () => {
                           : '#10b981'
                     }
                     right={`${c.currentEnrolled}/${c.maxCapacity} (${c.occupancyRate}%)`}
-                    onClick={() => navigate(`/classes?classId=${c.classId}`)}
+                    onClick={() => void openClassRosterDrilldown(c)}
                   />
                 ))}
               </div>
@@ -1047,31 +1247,44 @@ export const DashboardPage: React.FC = () => {
     const total = myLeads.length;
     const myRank = leaderboard.find((r) => r.consultantId === user?.id);
     const openClassesToPitch = [...activeCapacityClasses]
-      .filter((c) => c.maxCapacity > c.currentEnrolled)
-      .sort((a, b) => b.maxCapacity - b.currentEnrolled - (a.maxCapacity - a.currentEnrolled))
-      .slice(0, 5);
+      .filter((c) => c.status !== 'FULL' && c.maxCapacity > c.currentEnrolled)
+      .sort((a, b) => b.maxCapacity - b.currentEnrolled - (a.maxCapacity - a.currentEnrolled));
+    const pageSize = 6;
+    const page = Math.min(queuePage, Math.max(0, Math.ceil(filteredSalesQueue.length / pageSize) - 1));
+    const start = page * pageSize;
+    const showStage = (stage: LeadPipelineStage) => setDrilldown({
+      kind: 'LEADS', title: STAGE_META[stage].label,
+      subtitle: myStageCounts[stage] + ' / ' + total + ' lead phụ trách',
+      items: myLeads.filter(lead => lead.pipelineStage === stage),
+      actionTo: '/leads?stage=' + stage, actionLabel: 'Mở trong bảng Lead',
+    });
+    const tabs = [
+      { id: 'ALL', label: 'Tất cả', count: followUpLeads.length },
+      { id: 'NEW', label: 'Mới', count: myStageCounts.NEW },
+      { id: 'CONTACTING', label: 'Đang tư vấn', count: myStageCounts.CONTACTING },
+    ] as const;
 
     return (
-      <>
-        {/* Full-Width Personal Pipeline Visual Bar */}
+      <div className="sales-workspace">
         <section className="dash-panel">
           <div className="dash-funnel-strip-wrap">
             <div className="dash-funnel-strip-head">
-              <div>
-                <h2 className="dash-panel-title">
-                  <span className="dash-panel-icon"><TrendingUp size={15} /></span>
-                  <span>Phễu tuyển sinh cá nhân của bạn</span>
-                </h2>
-                <p className="dash-panel-sub">
-                  Phân bổ {total} khách hàng bạn đang phụ trách theo 5 giai đoạn
-                </p>
-              </div>
-              {myRank && (
-                <div className="dash-my-rank-chip">
-                  <Trophy size={14} />
-                  <span>Hạng #{myRank.rank} toàn trung tâm</span>
-                  <strong>· {formatCompactVnd(myRank.totalRevenueGenerated)}</strong>
-                </div>
+              <h2 className="dash-panel-title">
+                <TrendingUp size={15} /> Tiến độ tuyển sinh
+              </h2>
+              {myRank ? (
+                <button type="button" className="dash-my-rank-chip"
+                  onClick={() => setDrilldown({
+                    kind: 'LEADS', title: 'Hiệu suất của tôi', consultant: myRank,
+                    items: myLeads, actionTo: '/reports?tab=leaderboard', actionLabel: 'Xem bảng xếp hạng',
+                  })}>
+                  <Trophy size={14} /> Hạng #{myRank.rank} · {formatCompactVnd(myRank.totalRevenueGenerated)}
+                  <ChevronRight size={13} />
+                </button>
+              ) : (
+                <button type="button" className="dash-panel-link" onClick={() => navigate('/reports?tab=leaderboard')}>
+                  <Trophy size={14} /> Xếp hạng tư vấn viên <ChevronRight size={13} />
+                </button>
               )}
             </div>
 
@@ -1082,11 +1295,13 @@ export const DashboardPage: React.FC = () => {
                   const pct = (myStageCounts[s] / total) * 100;
                   if (pct <= 0) return null;
                   return (
-                    <div
+                    <button
                       key={s}
-                      className="dash-segmented-slice"
+                      type="button"
+                      className="dash-segmented-slice clickable"
                       style={{ width: `${pct}%`, background: STAGE_META[s].color }}
-                      title={`${STAGE_META[s].label}: ${myStageCounts[s]} lead (${pct.toFixed(0)}%)`}
+                      title={`${STAGE_META[s].label}: ${myStageCounts[s]} lead (${pct.toFixed(0)}%) • bấm để xem`}
+                      onClick={() => showStage(s)}
                     />
                   );
                 })
@@ -1101,7 +1316,7 @@ export const DashboardPage: React.FC = () => {
                   key={s}
                   type="button"
                   className="dash-stage-pill-card"
-                  onClick={() => navigate('/leads')}
+                  onClick={() => showStage(s)}
                 >
                   <span className="dash-stage-dot" style={{ background: STAGE_META[s].color }} />
                   <span className="dash-stage-name">{STAGE_META[s].label}</span>
@@ -1116,86 +1331,85 @@ export const DashboardPage: React.FC = () => {
         <div className="dash-bento-2">
           {/* Left: Interactive Follow-Up Queue */}
           <Panel
-            title="Hàng đợi chăm sóc Lead"
-            subtitle="Ưu tiên Lead mới và khách lâu chưa liên hệ lên đầu"
+            title="Cần chăm sóc"
+            className="sales-queue"
             icon={<PhoneCall size={15} />}
-            headerExtra={
-              <div className="dash-mini-tabs">
-                <button
-                  type="button"
-                  className={salesQueueTab === 'ALL' ? 'active' : ''}
-                  onClick={() => setSalesQueueTab('ALL')}
-                >
-                  Tất cả ({followUpLeads.length})
-                </button>
-                <button
-                  type="button"
-                  className={salesQueueTab === 'NEW' ? 'active' : ''}
-                  onClick={() => setSalesQueueTab('NEW')}
-                >
-                  Mới ({myStageCounts.NEW})
-                </button>
-                <button
-                  type="button"
-                  className={salesQueueTab === 'CONTACTING' ? 'active' : ''}
-                  onClick={() => setSalesQueueTab('CONTACTING')}
-                >
-                  Đang tư vấn ({myStageCounts.CONTACTING})
-                </button>
-              </div>
-            }
-            action={{ label: 'Mở Leads', onClick: () => navigate('/leads') }}
+            action={{ label: 'Bảng Lead', onClick: () => navigate('/leads') }}
           >
+            <div className="sales-queue-controls">
+              <div className="dash-mini-tabs">
+                {tabs.map(tab => (
+                  <button type="button" key={tab.id} aria-pressed={salesQueueTab === tab.id}
+                    className={salesQueueTab === tab.id ? 'active' : ''}
+                    onClick={() => { setSalesQueueTab(tab.id); setQueuePage(0); }}>
+                    {tab.label} ({tab.count})
+                  </button>
+                ))}
+              </div>
+              <label className="sales-queue-search">
+                <Search size={14} />
+                <input type="search" placeholder="Tên, SĐT, khóa học" aria-label="Tìm lead cần chăm sóc"
+                  value={queueSearch} onChange={e => { setQueueSearch(e.target.value); setQueuePage(0); }} />
+              </label>
+            </div>
             {filteredSalesQueue.length === 0 ? (
-              <div className="dash-empty">
-                <CheckCircle2 size={28} />
-                <span>Tuyệt vời! Không có Lead nào đang chờ xử lý ở mục này.</span>
+              <div className="dash-empty compact">
+                <CheckCircle2 size={22} />
+                <span>{queueSearch ? 'Không tìm thấy lead phù hợp.' : 'Không có lead cần chăm sóc.'}</span>
               </div>
             ) : (
               <ul className="dash-task-list">
-                {filteredSalesQueue.slice(0, 8).map((lead) => {
-                  const d = daysSince(lead.lastContactedAt);
-                  const isNew = lead.pipelineStage === 'NEW';
-                  const urgencyText =
-                    d === null ? 'Chưa liên hệ' : d === 0 ? 'Gọi hôm nay' : `${d} ngày trước`;
+                {filteredSalesQueue.slice(start, start + pageSize).map(lead => {
+                  const days = daysSince(lead.lastContactedAt);
+                  const last = days === null ? 'Chưa liên hệ' : days === 0 ? 'Trong 24 giờ qua' : days + ' ngày trước';
+                  const url = '/leads?leadId=' + lead.id;
                   return (
-                    <li key={lead.id}>
-                      <button
-                        type="button"
-                        className="dash-task-item"
-                        onClick={() => navigate(`/leads?leadId=${lead.id}`)}
-                      >
-                        <span className={`dash-task-icon tone-${isNew ? 'rose' : 'sky'}`}>
-                          <PhoneCall size={14} />
+                    <li key={lead.id} className="sales-queue-row">
+                      <button type="button" className="dash-task-item" onClick={() => navigate(url)}>
+                        <span className={'sales-initial tone-' + (lead.pipelineStage === 'NEW' ? 'emerald' : 'sky')}>
+                          {lead.fullName.trim().split(/\s+/).pop()?.[0]}
                         </span>
                         <span className="dash-task-body">
-                          <span className="dash-task-title">
-                            {lead.fullName}
-                            <span className="dash-inline-chip">{lead.interest}</span>
-                          </span>
-                          <span className="dash-task-meta">
-                            {lead.phoneNumber} · {urgencyText}
-                          </span>
+                          <span className="dash-task-title" title={lead.fullName}>{lead.fullName}</span>
+                          <span className="dash-task-meta">{lead.phoneNumber} · {lead.interest}</span>
                         </span>
-                        <span className={`dash-task-badge tone-${isNew ? 'rose' : 'sky'}`}>
-                          {STAGE_META[lead.pipelineStage].short}
+                        <span className="sales-contact">
+                          <strong>{STAGE_META[lead.pipelineStage].short}</strong>
+                          <span>{last}</span>
                         </span>
-                        <ArrowRight size={14} className="dash-task-arrow" />
                       </button>
+                      <button type="button" className="sales-shortcut" title="Ghi nhận tư vấn"
+                        aria-label={'Ghi nhận tư vấn cho ' + lead.fullName}
+                        onClick={() => navigate(url + '&tab=TIMELINE')}><MessageSquare size={15} /></button>
+                      <button type="button" className="sales-shortcut" title="Đặt lịch thi"
+                        aria-label={'Đặt lịch thi cho ' + lead.fullName}
+                        onClick={() => setBookingLead(lead)}><CalendarClock size={15} /></button>
                     </li>
                   );
                 })}
               </ul>
+            )}
+            {filteredSalesQueue.length > pageSize && (
+              <div className="sales-queue-pages">
+                <span aria-live="polite">{start + 1}–{Math.min(start + pageSize, filteredSalesQueue.length)} / {filteredSalesQueue.length} lead</span>
+                <button type="button" aria-label="Trang trước" className="sales-shortcut" disabled={!page}
+                  onClick={() => setQueuePage(page - 1)}><ChevronLeft size={15} /></button>
+                <button type="button" aria-label="Trang sau" className="sales-shortcut"
+                  disabled={start + pageSize >= filteredSalesQueue.length}
+                  onClick={() => setQueuePage(page + 1)}><ChevronRight size={15} /></button>
+              </div>
             )}
           </Panel>
 
           {/* Right Stack: Upcoming Tests + Open Classes to Pitch */}
           <div className="dash-side-col">
             <Panel
-              title="Lịch Placement Test sắp tới"
-              subtitle="Khách hàng của bạn đã đặt lịch thi thử"
+              title="Lịch thi sắp tới"
               icon={<CalendarClock size={15} />}
-              action={{ label: 'Lịch test', onClick: () => navigate('/tests') }}
+              action={{ label: 'Xem tất cả · ' + upcomingTests.length + ' ca', onClick: () => setDrilldown({
+                kind: 'TESTS', title: 'Lịch thi sắp tới', items: upcomingTests,
+                actionTo: '/tests', actionLabel: 'Mở lịch thi',
+              }) }}
             >
               {upcomingTests.length === 0 ? (
                 <div className="dash-empty compact">
@@ -1209,13 +1423,7 @@ export const DashboardPage: React.FC = () => {
                       <button
                         type="button"
                         className="dash-task-item"
-                        onClick={() =>
-                          navigate(
-                            t.leadFullName
-                              ? `/tests?search=${encodeURIComponent(t.leadFullName)}`
-                              : '/tests'
-                          )
-                        }
+                        onClick={() => navigate('/leads?leadId=' + t.leadId + '&tab=TESTS')}
                       >
                         <span className="dash-task-icon tone-amber">
                           <ClipboardList size={14} />
@@ -1237,10 +1445,12 @@ export const DashboardPage: React.FC = () => {
             </Panel>
 
             <Panel
-              title="Lớp còn chỗ để tư vấn"
-              subtitle="Gợi ý xếp lớp ngay cho học viên đã chốt"
+              title="Lớp còn chỗ"
               icon={<School size={15} />}
-              action={{ label: 'Tất cả lớp', onClick: () => navigate('/classes') }}
+              action={{ label: 'Xem tất cả · ' + openClassesToPitch.length + ' lớp', onClick: () => setDrilldown({
+                kind: 'CLASSES', title: 'Lớp còn chỗ', items: openClassesToPitch,
+                actionTo: '/classes', actionLabel: 'Mở trang lớp học',
+              }) }}
             >
               {openClassesToPitch.length === 0 ? (
                 <div className="dash-empty compact">
@@ -1249,7 +1459,7 @@ export const DashboardPage: React.FC = () => {
                 </div>
               ) : (
                 <div className="dash-stack-sm">
-                  {openClassesToPitch.map((c) => {
+                  {openClassesToPitch.slice(0, 4).map((c) => {
                     const seatsLeft = Math.max(0, c.maxCapacity - c.currentEnrolled);
                     return (
                       <ProgressRow
@@ -1260,7 +1470,7 @@ export const DashboardPage: React.FC = () => {
                         max={c.maxCapacity}
                         color={c.occupancyRate >= NEAR_FULL_THRESHOLD ? '#f59e0b' : '#10b981'}
                         right={`Còn ${seatsLeft} chỗ`}
-                        onClick={() => navigate(`/classes?classId=${c.classId}`)}
+                        onClick={() => void openClassRosterDrilldown(c)}
                       />
                     );
                   })}
@@ -1269,173 +1479,129 @@ export const DashboardPage: React.FC = () => {
             </Panel>
           </div>
         </div>
-      </>
+      </div>
     );
   };
 
   // 3. ACADEMIC WORKSPACE
   const renderAcademicBody = () => {
-    const activeExamList =
-      academicExamTab === 'PENDING_SCORE'
-        ? pendingScoreTests
-        : academicExamTab === 'OVERDUE'
-          ? overdueTests
-          : upcomingTests;
-
-    const activeExamMeta =
-      academicExamTab === 'PENDING_SCORE'
-        ? { tone: 'rose' as Tone, badge: 'Chấm điểm', empty: 'Tất cả bài thi đã dự thi đều đã được chấm điểm.' }
-        : academicExamTab === 'OVERDUE'
-          ? { tone: 'amber' as Tone, badge: 'Điểm danh', empty: 'Không có ca thi nào quá hạn điểm danh.' }
-          : { tone: 'indigo' as Tone, badge: 'Sắp thi', empty: 'Chưa có ca thi nào sắp diễn ra.' };
-
-    const sortedOccupancy = [...activeCapacityClasses]
-      .sort((a, b) => b.occupancyRate - a.occupancyRate)
-      .slice(0, 6);
-
-    const totalSeats = capacity?.totalCapacity || 0;
-    const totalEnrolledSeats = capacity?.totalEnrolled || 0;
-    const fillPct = totalSeats > 0 ? Math.round((totalEnrolledSeats / totalSeats) * 100) : 0;
+    const queue = examSelection ?? (pendingScoreTests.length ? 'PENDING_SCORE' : overdueTests.length ? 'OVERDUE' : 'UPCOMING');
+    const q = examSearch.trim().toLocaleLowerCase('vi');
+    const exams = examLists[queue].filter(test => !q ||
+      [test.leadFullName, test.leadPhoneNumber, test.room, test.testType, test.examinerName]
+        .some(value => value?.toLocaleLowerCase('vi').includes(q)));
+    const pageSize = 6;
+    const page = Math.min(examPage, Math.max(0, Math.ceil(exams.length / pageSize) - 1));
+    const start = page * pageSize;
+    const action = { PENDING_SCORE: 'Chấm điểm', OVERDUE: 'Điểm danh', UPCOMING: 'Xem lịch' }[queue];
+    const requests = [
+      { key: 'OPEN', label: 'Hồ sơ chờ xử lý', value: enrollReqSummary?.totalOpenCount, icon: GraduationCap },
+      { key: 'PENDING_APPROVAL', label: 'Chờ xác nhận lớp', value: enrollReqSummary?.pendingApprovalCount, icon: ClipboardCheck },
+      { key: 'AWAITING_PLACEMENT', label: 'Chờ xếp lớp', value: enrollReqSummary?.awaitingPlacementCount, icon: School },
+      { key: 'DEPOSIT', label: 'Tiền cọc chờ duyệt', value: enrollReqSummary && formatVnd(enrollReqSummary.totalPendingDeposit), icon: Wallet },
+    ];
+    const full = (c: ClassOccupancy) => c.status === 'FULL' || (c.maxCapacity > 0 && c.currentEnrolled >= c.maxCapacity);
+    const groups = [
+      { label: 'Dự kiến mở', items: activeCapacityClasses.filter(c => !full(c) && c.status === 'PLANNING'), tone: 'violet' },
+      { label: 'Đang tuyển sinh', items: activeCapacityClasses.filter(c => !full(c) && c.status === 'OPEN'), tone: 'emerald' },
+      { label: 'Đang học', items: activeCapacityClasses.filter(c => !full(c) && c.status === 'IN_PROGRESS'), tone: 'sky' },
+      { label: 'Đã đầy', items: activeCapacityClasses.filter(full), tone: 'rose' },
+    ];
+    const almostFull = nearFullClasses.filter(c => !full(c)).sort((a, b) => b.occupancyRate - a.occupancyRate);
+    const showClasses = (title: string, items: ClassOccupancy[]) => setDrilldown({
+      kind: 'CLASSES', title, items, actionTo: '/classes', actionLabel: 'Quản lý lớp',
+    });
 
     return (
-      <div className="dash-bento-2">
-        {/* Left: Tabbed Placement Test Operations Queue */}
-        <Panel
-          title="Hàng đợi khảo thí & chấm điểm"
-          subtitle="Xử lý điểm danh và nhập điểm 4 kỹ năng cho thí sinh"
-          icon={<ClipboardCheck size={15} />}
-          headerExtra={
+      <div className="academic-workspace">
+        <section className="academic-intake" aria-label="Đăng ký nhập học">
+          {requests.map(({ key, label, value, icon: Icon }) => (
+            <button type="button" key={key}
+              onClick={() => navigate('/students?tab=REQUESTS&status=' + key)}>
+              <Icon size={16} />
+              <span>{label}</span>
+              <strong>{value ?? '—'}</strong>
+              <ChevronRight size={14} />
+            </button>
+          ))}
+        </section>
+
+        <div className="dash-bento-2">
+          <Panel title="Khảo thí đầu vào" icon={<ClipboardCheck size={15} />}
+            action={{ label: 'Xem danh sách', onClick: () => navigate('/tests?queue=' + queue) }}>
             <div className="dash-mini-tabs">
-              <button
-                type="button"
-                className={academicExamTab === 'PENDING_SCORE' ? 'active' : ''}
-                onClick={() => setAcademicExamTab('PENDING_SCORE')}
-              >
-                Chờ chấm ({pendingScoreTests.length})
-              </button>
-              <button
-                type="button"
-                className={academicExamTab === 'OVERDUE' ? 'active' : ''}
-                onClick={() => setAcademicExamTab('OVERDUE')}
-              >
-                Điểm danh ({overdueTests.length})
-              </button>
-              <button
-                type="button"
-                className={academicExamTab === 'UPCOMING' ? 'active' : ''}
-                onClick={() => setAcademicExamTab('UPCOMING')}
-              >
-                Sắp thi ({upcomingTests.length})
-              </button>
-            </div>
-          }
-          action={{ label: 'Mở Khảo thí', onClick: () => navigate('/tests') }}
-        >
-          {activeExamList.length === 0 ? (
-            <div className="dash-empty">
-              <CheckCircle2 size={28} />
-              <span>{activeExamMeta.empty}</span>
-            </div>
-          ) : (
-            <ul className="dash-task-list">
-              {activeExamList.slice(0, 8).map((t) => (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    className="dash-task-item"
-                    onClick={() =>
-                      navigate(
-                        t.leadFullName
-                          ? `/tests?search=${encodeURIComponent(t.leadFullName)}`
-                          : '/tests'
-                      )
-                    }
-                  >
-                    <span className={`dash-task-icon tone-${activeExamMeta.tone}`}>
-                      <ClipboardList size={14} />
-                    </span>
-                    <span className="dash-task-body">
-                      <span className="dash-task-title">
-                        {t.leadFullName || `Thí sinh #${t.leadId}`}
-                        <span className="dash-inline-chip">{t.testType}</span>
-                      </span>
-                      <span className="dash-task-meta">
-                        {formatShortDate(t.testDate)} · {t.timeSlot}
-                        {t.room ? ` · ${t.room}` : ''}
-                      </span>
-                    </span>
-                    <span className={`dash-task-badge tone-${activeExamMeta.tone}`}>
-                      {activeExamMeta.badge}
-                    </span>
-                    <ArrowRight size={14} className="dash-task-arrow" />
-                  </button>
-                </li>
+              {(Object.keys(examQueues) as ExamQueue[]).map(key => (
+                <button type="button" key={key} aria-pressed={queue === key}
+                  className={queue === key ? 'active' : ''}
+                  onClick={() => { setExamSelection(key); setExamPage(0); setExamSearch(''); }}>
+                  {examQueues[key]} ({examLists[key].length})
+                </button>
               ))}
-            </ul>
-          )}
-        </Panel>
-
-        {/* Right: Class Status Breakdown + Occupancy Alert Board */}
-        <div className="dash-side-col">
-          <Panel
-            title="Phân bổ trạng thái lớp học"
-            subtitle={`Tổng sĩ số: ${totalEnrolledSeats}/${totalSeats} chỗ (${fillPct}%)`}
-            icon={<BookOpen size={15} />}
-            action={{ label: 'Quản lý lớp', onClick: () => navigate('/classes') }}
-          >
-            <div className="dash-mini-stat-grid">
-              <div className="dash-mini-stat tone-emerald" onClick={() => navigate('/classes')}>
-                <span className="dash-mini-stat-label">Đang tuyển sinh</span>
-                <strong>{classStatusBreakdown.open}</strong>
-              </div>
-              <div className="dash-mini-stat tone-sky" onClick={() => navigate('/classes')}>
-                <span className="dash-mini-stat-label">Đang học</span>
-                <strong>{classStatusBreakdown.inProgress}</strong>
-              </div>
-              <div className="dash-mini-stat tone-amber" onClick={() => navigate('/classes')}>
-                <span className="dash-mini-stat-label">Sắp đầy (≥80%)</span>
-                <strong>{classStatusBreakdown.nearFull}</strong>
-              </div>
-              <div className="dash-mini-stat tone-rose" onClick={() => navigate('/classes')}>
-                <span className="dash-mini-stat-label">Đã đầy 100%</span>
-                <strong>{classStatusBreakdown.full}</strong>
-              </div>
             </div>
-          </Panel>
-
-          <Panel
-            title="Cảnh báo sĩ số lớp"
-            subtitle="Các lớp có mật độ cao nhất cần theo dõi mở thêm lớp"
-            icon={<School size={15} />}
-          >
-            {sortedOccupancy.length === 0 ? (
+            <label className="academic-search">
+              <Search size={15} />
+              <input type="search" aria-label="Tìm trong nhóm khảo thí"
+                placeholder="Thí sinh, SĐT, phòng thi, giám khảo…" value={examSearch}
+                onChange={e => { setExamSearch(e.target.value); setExamPage(0); }} />
+            </label>
+            {!exams.length ? (
               <div className="dash-empty compact">
-                <School size={24} />
-                <span>Chưa có lớp học đang mở.</span>
+                <CheckCircle2 size={22} />
+                <span>{q ? 'Không tìm thấy lượt thi phù hợp.' : 'Không có lượt thi trong nhóm này.'}</span>
               </div>
             ) : (
-              <div className="dash-stack-sm">
-                {sortedOccupancy.map((c) => (
-                  <ProgressRow
-                    key={c.classId}
-                    label={c.classCode}
-                    sub={c.room ? ` · ${c.room}` : undefined}
-                    value={c.currentEnrolled}
-                    max={c.maxCapacity}
-                    color={
-                      c.occupancyRate >= 100
-                        ? '#dc2626'
-                        : c.occupancyRate >= NEAR_FULL_THRESHOLD
-                          ? '#f59e0b'
-                          : '#10b981'
-                    }
-                    right={`${c.currentEnrolled}/${c.maxCapacity} (${c.occupancyRate}%)`}
-                    onClick={() => navigate(`/classes?classId=${c.classId}`)}
-                  />
+              <ul className="dash-task-list">
+                {exams.slice(start, start + pageSize).map(test => (
+                  <li key={test.id}>
+                    <button type="button" className="dash-task-item" onClick={() => navigate('/tests?testId=' + test.id)}>
+                      <span className="dash-task-body">
+                        <span className="dash-task-title">{test.leadFullName || 'Thí sinh #' + test.leadId}</span>
+                        <span className="dash-task-meta">
+                          {test.testType} · {formatShortDate(test.testDate)} · {test.timeSlot} · {test.room || 'Chưa xếp phòng'}
+                        </span>
+                      </span>
+                      <span className={'dash-task-badge tone-' + (queue === 'OVERDUE' ? 'amber' : 'sky')}>{action}</span>
+                      <ChevronRight size={14} />
+                    </button>
+                  </li>
                 ))}
+              </ul>
+            )}
+            {exams.length > pageSize && (
+              <div className="academic-pages">
+                <span aria-live="polite">{start + 1}–{Math.min(start + pageSize, exams.length)} / {exams.length} lượt thi</span>
+                <button type="button" disabled={!page} aria-label="Trang trước" onClick={() => setExamPage(page - 1)}><ChevronLeft size={15} /></button>
+                <button type="button" disabled={start + pageSize >= exams.length} aria-label="Trang sau" onClick={() => setExamPage(page + 1)}><ChevronRight size={15} /></button>
               </div>
             )}
           </Panel>
+          <div className="dash-side-col">
+            <Panel title="Tình hình lớp học" icon={<BookOpen size={15} />}
+              subtitle={totalEnrolledSeats + ' / ' + totalSeats + ' chỗ đã xếp · ' + fillPct + '%'}
+              action={{ label: 'Quản lý lớp', onClick: () => navigate('/classes') }}>
+              <div className="dash-mini-stat-grid">
+                {groups.map(({ label, items, tone }) => (
+                  <button type="button" key={label} className={'dash-mini-stat tone-' + tone}
+                    onClick={() => showClasses(label, items)}>
+                    <span className="dash-mini-stat-label">{label}</span><strong>{items.length}</strong>
+                  </button>
+                ))}
+              </div>
+            </Panel>
+            <Panel title="Lớp sắp đầy" subtitle="Đã xếp từ 80% và vẫn còn chỗ" icon={<School size={15} />}
+              action={{ label: 'Tất cả (' + almostFull.length + ')', onClick: () => showClasses('Lớp sắp đầy', almostFull) }}>
+              {almostFull.length ? (
+                <div className="dash-stack-sm">
+                  {almostFull.slice(0, 4).map(c => (
+                    <ProgressRow key={c.classId} label={c.classCode} sub={c.room ? ' · ' + c.room : undefined}
+                      value={c.currentEnrolled} max={c.maxCapacity} color="#d97706"
+                      right={c.currentEnrolled + '/' + c.maxCapacity + ' · Còn ' + (c.maxCapacity - c.currentEnrolled)}
+                      onClick={() => void openClassRosterDrilldown(c)} />
+                  ))}
+                </div>
+              ) : <div className="dash-empty compact">Chưa có lớp sắp đầy.</div>}
+            </Panel>
+          </div>
         </div>
       </div>
     );
@@ -1443,210 +1609,122 @@ export const DashboardPage: React.FC = () => {
 
   // 4. TEACHER WORKSPACE
   const renderTeacherBody = () => {
-    const classesByWeekday = new Map<number, ClassItem[]>();
-    WEEKDAY_COLUMNS.forEach((col) => classesByWeekday.set(col.day, []));
-    activeTeacherClasses.forEach((cls) => {
-      const days = SCHEDULE_WEEKDAYS[cls.scheduleDays] || [];
-      days.forEach((d) => {
-        const list = classesByWeekday.get(d);
-        if (list) list.push(cls);
-      });
-    });
-    classesByWeekday.forEach((list) =>
-      list.sort((a, b) => (a.timeSlot || '').localeCompare(b.timeSlot || ''))
-    );
+    const week = teachingWeek(todayISO, weekOffset, activeTeacherClasses, relevantTests);
+    const sessions = week.flatMap(day => day.sessions);
+    const lessons = sessions.filter(session => session.kind === 'class').length;
+    const queue = teacherQueue ?? (pendingScoreTests.length ? 'PENDING_SCORE' : overdueTests.length ? 'OVERDUE' : 'UPCOMING');
+    const q = teacherSearch.trim().toLocaleLowerCase('vi');
+    const matching = activeTeacherClasses.filter(cls =>
+      !q || [cls.classCode, cls.className, cls.courseName, cls.room]
+        .some(text => text?.toLocaleLowerCase('vi').includes(q)));
+    const openRoster = (cls: ClassItem) => void openClassRosterDrilldown(toClassOccupancy(cls));
+    const openTest = (test: PlacementTestWithDetails) => navigate('/tests?testId=' + test.id);
 
     return (
-      <>
-        {/* Full-Width Weekly Teaching Timetable */}
-        <Panel
-          title="Thời khóa biểu giảng dạy trong tuần"
-          subtitle="Bấm vào từng ca học để xem danh sách học viên của lớp"
-          icon={<CalendarDays size={15} />}
-          action={{ label: 'Quản lý lớp', onClick: () => navigate('/classes') }}
-        >
+      <div className="teacher-workspace">
+        <Panel title="Lịch giảng dạy và khảo thí" icon={<CalendarDays size={15} />}
+          subtitle={lessons + ' ca dạy · ' + (sessions.length - lessons) + ' lượt thi'}
+          headerExtra={
+            <div className="teacher-week-nav">
+              <strong aria-live="polite">{formatShortDate(week[0].day)} – {formatShortDate(week[6].day)}</strong>
+              <button type="button" aria-label="Tuần trước" onClick={() => setWeekOffset(n => n - 1)}><ChevronLeft size={15} /></button>
+              <button type="button" disabled={!weekOffset} onClick={() => setWeekOffset(0)}>Tuần này</button>
+              <button type="button" aria-label="Tuần sau" onClick={() => setWeekOffset(n => n + 1)}><ChevronRight size={15} /></button>
+            </div>
+          }>
           <div className="dash-week-grid">
-            {WEEKDAY_COLUMNS.map((col) => {
-              const dayClasses = classesByWeekday.get(col.day) || [];
-              const isToday = col.day === todayWeekday;
-              return (
-                <div
-                  key={col.day}
-                  className={`dash-week-col ${isToday ? 'is-today' : ''}`}
-                >
-                  <div className="dash-week-col-head">
-                    <span className="dash-week-day">{col.label}</span>
-                    {isToday && <span className="dash-today-tag">Hôm nay</span>}
-                  </div>
-                  <div className="dash-week-col-body">
-                    {dayClasses.length === 0 ? (
-                      <span className="dash-week-free">Trống lịch</span>
-                    ) : (
-                      dayClasses.map((cls) => (
-                        <button
-                          key={`${col.day}-${cls.id}`}
-                          type="button"
-                          className="dash-week-slot"
-                          onClick={() => navigate(`/classes?classId=${cls.id}&tab=ROSTER`)}
-                          title={`${cls.className} (${cls.timeSlot}) - ${cls.room || 'Chưa xếp phòng'}`}
-                        >
-                          <span className="dash-week-slot-time">{cls.timeSlot || 'Chưa xếp ca'}</span>
-                          <span className="dash-week-slot-code">{cls.classCode}</span>
-                          <span className="dash-week-slot-room">
-                            {cls.room || 'Chưa xếp phòng'} · {cls.currentEnrolled} HV
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
+            {week.map(({ day, label, sessions: slots }) => (
+              <section key={day} className={'dash-week-col' + (todayISO === day ? ' is-today' : '')}
+                aria-label={label + ' ' + formatShortDate(day)}>
+                <div className="dash-week-col-head">
+                  <span className="dash-week-day">{todayISO === day ? 'Hôm nay' : label}</span>
+                  <span>{formatShortDate(day).slice(0, 5)}</span>
                 </div>
-              );
-            })}
+                <div className="dash-week-col-body">
+                  {!slots.length && <span className="dash-week-free">Trống</span>}
+                  {slots.map(slot => {
+                    const name = slot.kind === 'class' ? slot.item.classCode : slot.item.leadFullName;
+                    const detail = slot.kind === 'class' ? slot.item.className : 'Thi ' + slot.item.testType;
+                    return (
+                      <button type="button" key={slot.kind + slot.item.id} className={'dash-week-slot ' + slot.kind}
+                        title={detail + ' · ' + name + ' · ' + (slot.item.room || 'Chưa xếp phòng')}
+                        onClick={() => slot.kind === 'class' ? openRoster(slot.item) : openTest(slot.item)}>
+                        <span className="dash-week-slot-time">{slot.item.timeSlot || 'Chưa xếp ca'}</span>
+                        <span className="dash-week-slot-code">{slot.kind === 'exam' ? 'Thi · ' : ''}{name}</span>
+                        <span className="dash-week-slot-room">{slot.item.room || 'Chưa xếp phòng'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
           </div>
         </Panel>
 
-        {/* Bottom Grid: Today's Focus + Assigned Placement Tests & Classes */}
         <div className="dash-bento-teacher">
-          <div className="dash-side-col">
-            <Panel
-              title={`Lịch dạy hôm nay (${new Date().toLocaleDateString('vi-VN', { weekday: 'long' })})`}
-              icon={<CalendarClock size={15} />}
-            >
-              {todayClasses.length === 0 ? (
-                <div className="dash-empty compact">
-                  <CheckCircle2 size={26} />
-                  <span>Hôm nay bạn không có ca giảng dạy nào.</span>
-                </div>
-              ) : (
-                <div className="dash-today-list">
-                  {todayClasses.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className="dash-today-card"
-                      onClick={() => navigate(`/classes?classId=${c.id}&tab=ROSTER`)}
-                    >
-                      <div className="dash-today-time-box">
-                        <Clock size={14} />
-                        <span>{c.timeSlot || 'Chưa xếp ca'}</span>
-                      </div>
-                      <div className="dash-today-info">
-                        <div className="dash-today-name">{c.className}</div>
-                        <div className="dash-today-meta">
-                          <span><MapPin size={12} /> {c.room || 'Chưa xếp phòng'}</span>
-                          <span><Users size={12} /> {c.currentEnrolled}/{c.maxCapacity} học viên</span>
-                        </div>
-                      </div>
-                      <span className="dash-today-cta">
-                        <UserCheck size={13} />
-                        <span>Danh sách</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </Panel>
-
-            <Panel
-              title="Lịch Placement Test được phân công"
-              subtitle="Thí sinh do Giáo vụ giao bạn phỏng vấn & chấm điểm"
-              icon={<ClipboardCheck size={15} />}
-              action={{ label: 'Mở Khảo thí', onClick: () => navigate('/tests') }}
-            >
-              {upcomingTests.length === 0 && pendingScoreTests.length === 0 ? (
-                <div className="dash-empty compact">
-                  <ClipboardList size={24} />
-                  <span>Hiện chưa có ca test đầu vào nào được giao cho bạn.</span>
-                </div>
-              ) : (
-                <ul className="dash-task-list">
-                  {[...pendingScoreTests, ...upcomingTests].slice(0, 5).map((t) => {
-                    const needsScore = t.attendanceStatus === 'PRESENT' && t.overallScore === null;
-                    return (
-                      <li key={t.id}>
-                        <button
-                          type="button"
-                          className="dash-task-item"
-                          onClick={() =>
-                            navigate(
-                              t.leadFullName
-                                ? `/tests?search=${encodeURIComponent(t.leadFullName)}`
-                                : '/tests'
-                            )
-                          }
-                        >
-                          <span className={`dash-task-icon tone-${needsScore ? 'rose' : 'amber'}`}>
-                            <ClipboardCheck size={14} />
-                          </span>
-                          <span className="dash-task-body">
-                            <span className="dash-task-title">
-                              {t.leadFullName}
-                              <span className="dash-inline-chip">{t.testType}</span>
-                            </span>
-                            <span className="dash-task-meta">
-                              {formatShortDate(t.testDate)} · {t.timeSlot}
-                              {t.room ? ` · ${t.room}` : ''}
-                            </span>
-                          </span>
-                          <span className={`dash-task-badge tone-${needsScore ? 'rose' : 'amber'}`}>
-                            {needsScore ? 'Chấm điểm' : 'Sắp thi'}
-                          </span>
-                          <ArrowRight size={14} className="dash-task-arrow" />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </Panel>
-          </div>
-
-          <Panel
-            title="Các lớp bạn phụ trách"
-            subtitle={`${activeTeacherClasses.length} lớp đang hoạt động`}
-            icon={<School size={15} />}
-            action={{ label: 'Xem tất cả', onClick: () => navigate('/classes') }}
-          >
-            {classes.length === 0 ? (
-              <div className="dash-empty">
-                <School size={28} />
-                <span>Bạn chưa được phân công lớp nào. Liên hệ Giáo vụ nếu cần cập nhật.</span>
-              </div>
+          <Panel title="Thi đầu vào" icon={<ClipboardCheck size={15} />}
+            action={{ label: 'Mở danh sách', onClick: () => navigate('/tests?queue=' + queue) }}>
+            <div className="dash-mini-tabs">
+              {(Object.keys(examQueues) as ExamQueue[]).map(key => (
+                <button type="button" key={key} className={queue === key ? 'active' : ''}
+                  aria-pressed={queue === key} onClick={() => setTeacherQueue(key)}>
+                  {key === 'OVERDUE' ? 'Quá hạn' : examQueues[key]} ({examLists[key].length})
+                </button>
+              ))}
+            </div>
+            {examLists[queue].length === 0 ? (
+              <div className="dash-empty compact"><CheckCircle2 size={20} />Không có lượt thi trong nhóm này.</div>
             ) : (
-              <div className="dash-teacher-classes-grid">
-                {classes.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className="dash-class-card clickable"
-                    onClick={() => navigate(`/classes?classId=${c.id}&tab=ROSTER`)}
-                  >
-                    <div className="dash-class-head">
-                      <span className="dash-class-code">{c.classCode}</span>
-                      <span className={`dash-status status-${c.status.toLowerCase()}`}>
-                        {CLASS_STATUS_LABELS[c.status] || c.status}
+              <ul key={queue} className="dash-task-list">
+                {examLists[queue].map(test => (
+                  <li key={test.id}>
+                    <button type="button" className="dash-task-item" onClick={() => openTest(test)}>
+                      <span className="dash-task-body">
+                        <span className="dash-task-title">{test.leadFullName} · {test.testType}</span>
+                        <span className="dash-task-meta">{formatShortDate(test.testDate)} · {test.timeSlot} · {test.room || 'Chưa xếp phòng'}</span>
                       </span>
-                    </div>
-                    <div className="dash-class-name">{c.className}</div>
-                    <div className="dash-class-meta">
-                      <span><CalendarDays size={12} /> {SCHEDULE_LABELS[c.scheduleDays] || c.scheduleDays}</span>
-                      <span><Clock size={12} /> {c.timeSlot || '—'}</span>
-                      <span><MapPin size={12} /> {c.room || '—'}</span>
-                    </div>
-                    <ProgressRow
-                      label="Sĩ số lớp"
-                      value={c.currentEnrolled}
-                      max={c.maxCapacity}
-                      color="#4f46e5"
-                      right={`${c.currentEnrolled}/${c.maxCapacity} HV`}
-                    />
-                  </button>
+                      <span className={'dash-task-badge tone-' + (queue === 'OVERDUE' ? 'amber' : 'violet')}>
+                        {queue === 'PENDING_SCORE' ? 'Chấm điểm' : queue === 'OVERDUE' ? 'Điểm danh' : 'Xem lịch'}
+                      </span>
+                      <ChevronRight size={14} />
+                    </button>
+                  </li>
                 ))}
-              </div>
+              </ul>
+            )}
+          </Panel>
+
+          <Panel title={'Lớp phụ trách (' + matching.length + ')'} icon={<School size={15} />}
+            action={{ label: 'Tất cả lớp', onClick: () => navigate('/classes') }}>
+            <label className="teacher-search">
+              <Search size={14} />
+              <input type="search" aria-label="Tìm lớp phụ trách" placeholder="Mã lớp, tên lớp, khóa học, phòng…"
+                value={teacherSearch} onChange={e => setTeacherSearch(e.target.value)} />
+            </label>
+            {matching.length === 0 ? (
+              <div className="dash-empty compact">{q ? 'Không tìm thấy lớp phù hợp.' : 'Chưa có lớp đang hoạt động.'}</div>
+            ) : (
+              <ul className="dash-task-list">
+                {matching.map(cls => (
+                  <li key={cls.id}>
+                    <button type="button" className="dash-task-item" onClick={() => openRoster(cls)}>
+                      <span className="dash-task-body">
+                        <span className="dash-task-title" title={cls.className}>{cls.classCode} · {cls.className}</span>
+                        <span className="dash-task-meta">{SCHEDULE_LABELS[cls.scheduleDays]} · {cls.timeSlot} · {cls.room || 'Chưa xếp phòng'}</span>
+                      </span>
+                      <span className="teacher-size">
+                        <strong>{cls.currentEnrolled}/{cls.maxCapacity} HV</strong>
+                        <span>{CLASS_STATUS_LABELS[cls.status]}</span>
+                      </span>
+                      <ChevronRight size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
           </Panel>
         </div>
-      </>
+      </div>
     );
   };
 
@@ -1659,7 +1737,6 @@ export const DashboardPage: React.FC = () => {
   });
   const roleMeta = ROLE_CONFIG[role] || {
     label: user?.roleName || role,
-    subtitle: '',
     theme: 'theme-admin',
   };
 
@@ -1675,7 +1752,7 @@ export const DashboardPage: React.FC = () => {
           <h1 className="dash-hero-title">
             {getGreeting()}, {user?.fullName || user?.username}
           </h1>
-          <p className="dash-hero-sub">{roleMeta.subtitle}</p>
+
         </div>
 
         <div className="dash-hero-actions">
@@ -1733,6 +1810,34 @@ export const DashboardPage: React.FC = () => {
       ) : (
         renderAdminBody()
       )}
+
+      {isSales && bookingLead && (
+        <QuickBookModal
+          isOpen
+          lockLead
+          preselectedLead={{
+            id: bookingLead.id,
+            fullName: bookingLead.fullName,
+            phoneNumber: bookingLead.phoneNumber,
+            email: bookingLead.email,
+            targetSubject: bookingLead.interest,
+            status: bookingLead.pipelineStage,
+          }}
+          initialTestType={bookingLead.interest === 'COMMUNICATION' ? 'GENERAL' : bookingLead.interest}
+          onClose={() => setBookingLead(null)}
+          onSuccess={() => {
+            setBookingLead(null);
+            handleRefreshAll();
+          }}
+        />
+      )}
+
+      <DashboardDrilldownModal
+        state={drilldown}
+        onClose={closeDrilldown}
+        onNavigate={(to) => navigate(to)}
+        onRetry={() => drillRetryRef.current?.()}
+      />
     </div>
   );
 };

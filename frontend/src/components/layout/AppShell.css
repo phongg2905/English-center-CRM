@@ -234,6 +234,12 @@
   color: #4f46e5;
 }
 
+.sidebar-nav-badge.alert {
+  background: #ef4444;
+  color: #ffffff;
+  font-weight: 700;
+}
+
 .app-sidebar.collapsed .sidebar-nav-badge {
   display: none;
 }

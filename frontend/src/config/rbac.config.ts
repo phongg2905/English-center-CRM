@@ -58,7 +58,12 @@ export const ACTION_PERMISSIONS = {
   CLASS_TRANSFER: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
 
   // Ghi danh & Học phí
-  ENROLL_STUDENT: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
+  // Chính thức duyệt / xếp học viên vào lớp: chỉ ADMIN và Giáo vụ (ACADEMIC)
+  ENROLL_STUDENT: ['ADMIN', 'ACADEMIC'] as UserRole[],
+  // Gửi yêu cầu đăng ký nhập học (chọn lớp đề xuất hoặc chờ xếp lớp + thu cọc trước)
+  ENROLL_REQUEST_SUBMIT: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
+  // Duyệt / đổi lớp / từ chối yêu cầu đăng ký nhập học
+  ENROLL_REQUEST_REVIEW: ['ADMIN', 'ACADEMIC'] as UserRole[],
   RECORD_PAYMENT: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
   // Xem học phí, công nợ, trạng thái thanh toán (Giảng viên chỉ xem danh sách lớp/học viên - không xem tài chính)
   VIEW_TUITION: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
@@ -74,6 +79,8 @@ export const ACTION_PERMISSIONS = {
   REVENUE_REPORT: ['ADMIN'] as UserRole[],
   // Bảng xếp hạng tư vấn viên & hiệu quả kênh (chứa doanh số) - Giáo vụ không xem
   SALES_PERFORMANCE_REPORT: ['ADMIN', 'SALES'] as UserRole[],
+  // Quản lý / nhập chi phí quảng cáo marketing để tính ROI thật
+  MARKETING_COST_MANAGE: ['ADMIN'] as UserRole[],
   // Xuất báo cáo CSV (Loại báo cáo được xuất tự động lọc theo vai trò)
   EXPORT_REPORT: ['ADMIN', 'SALES', 'ACADEMIC'] as UserRole[],
 

@@ -32,6 +32,8 @@ export class PlacementTestService {
       key,
       async () => {
         const params = new URLSearchParams();
+        if (query?.leadId) params.append('leadId', String(query.leadId));
+        if (query?.assignedSalesId) params.append('assignedSalesId', String(query.assignedSalesId));
         if (query?.date) params.append('date', query.date);
         if (query?.startDate) params.append('startDate', query.startDate);
         if (query?.endDate) params.append('endDate', query.endDate);

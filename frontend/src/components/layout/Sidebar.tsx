@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
-import { NavLink, Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import { AcademicService } from '../../services/academic.service';
 import {
   LayoutDashboard,
   Users,
@@ -15,7 +16,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { EduFlowLogo } from '../common/EduFlowLogo';
-import { ROUTE_PERMISSIONS, hasRequiredRole } from '../../config/rbac.config';
+import { ROUTE_PERMISSIONS, ACTION_PERMISSIONS, hasRequiredRole } from '../../config/rbac.config';
 import type { UserRole } from '../../types/auth';
 
 interface SidebarProps {
@@ -28,6 +29,7 @@ interface NavItem {
   label: string;
   icon: React.ReactNode;
   badge?: string;
+  badgeAlert?: boolean;
   roles?: (UserRole | string)[];
 }
 
@@ -39,6 +41,33 @@ interface NavGroup {
 export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggleCollapse }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const canReviewEnrollRequests = hasRequiredRole(
+    user?.role,
+    ACTION_PERMISSIONS.ENROLL_REQUEST_REVIEW
+  );
+  const [pendingEnrollCount, setPendingEnrollCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!canReviewEnrollRequests) {
+      setPendingEnrollCount(0);
+      return;
+    }
+    let cancelled = false;
+    const loadPending = () => {
+      AcademicService.getEnrollmentRequests({ status: 'OPEN' })
+        .then((res) => {
+          if (!cancelled) setPendingEnrollCount(res.summary.totalOpenCount || 0);
+        })
+        .catch(() => {});
+    };
+    loadPending();
+    window.addEventListener('enrollment-requests-updated', loadPending);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('enrollment-requests-updated', loadPending);
+    };
+  }, [canReviewEnrollRequests, location.pathname]);
 
   const navGroups: NavGroup[] = useMemo(
     () => [
@@ -67,6 +96,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggleCollapse })
             to: '/students',
             label: 'Học viên & Ghi danh',
             icon: <GraduationCap size={18} />,
+            badge:
+              canReviewEnrollRequests && pendingEnrollCount > 0
+                ? String(pendingEnrollCount)
+                : undefined,
+            badgeAlert: canReviewEnrollRequests && pendingEnrollCount > 0,
             roles: ROUTE_PERMISSIONS.students,
           },
           {
@@ -107,7 +141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggleCollapse })
         ],
       },
     ],
-    []
+    [canReviewEnrollRequests, pendingEnrollCount]
   );
 
   // Lọc động các mục menu theo vai trò người dùng hiện tại
@@ -170,7 +204,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, onToggleCollapse })
                     <span className="sidebar-nav-icon">{item.icon}</span>
                     <span className="sidebar-nav-label">{item.label}</span>
                     {item.badge && (
-                      <span className="sidebar-nav-badge">{item.badge}</span>
+                      <span className={`sidebar-nav-badge ${item.badgeAlert ? 'alert' : ''}`}>
+                        {item.badge}
+                      </span>
                     )}
                   </NavLink>
                 </li>

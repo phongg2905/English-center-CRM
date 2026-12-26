@@ -16,6 +16,10 @@ import type {
   EnrollmentFilterQuery,
   EnrollmentStatus,
   UpdateStudentProfilePayload,
+  EnrollmentRequestItem,
+  EnrollmentRequestSummary,
+  CreateEnrollmentRequestPayload,
+  ApproveEnrollmentRequestPayload,
 } from '../types/academic';
 
 export type {
@@ -254,6 +258,74 @@ export class AcademicService {
   static async enrollStudent(data: EnrollStudentPayload): Promise<ClassEnrollmentItem> {
     const res = await apiClient.post<any>('/enrollments', data);
     dataCache.invalidateMany(['enrollments', 'classes', 'leads', 'analytics', 'audit-logs']);
+    return res.data?.data;
+  }
+
+  /**
+   * Lấy danh sách yêu cầu đăng ký nhập học (chờ Giáo vụ duyệt/xếp lớp)
+   */
+  static async getEnrollmentRequests(params?: {
+    status?: string;
+    requestedClassId?: number;
+    search?: string;
+  }): Promise<{
+    requests: EnrollmentRequestItem[];
+    summary: EnrollmentRequestSummary;
+  }> {
+    const res = await apiClient.get<any>('/enrollments/requests', { params });
+    const summary: EnrollmentRequestSummary = res.data?.meta?.summary || {
+      pendingApprovalCount: 0,
+      awaitingPlacementCount: 0,
+      approvedCount: 0,
+      rejectedCount: 0,
+      totalOpenCount: 0,
+      totalPendingDeposit: 0,
+    };
+    return {
+      requests: (res.data?.data || []) as EnrollmentRequestItem[],
+      summary,
+    };
+  }
+
+  /**
+   * Gửi yêu cầu đăng ký nhập học (chọn lớp đề xuất HOẶC để Giáo vụ xếp sau, kèm tiền cọc nếu có)
+   */
+  static async submitEnrollmentRequest(
+    payload: CreateEnrollmentRequestPayload
+  ): Promise<EnrollmentRequestItem> {
+    const res = await apiClient.post<any>('/enrollments/requests', payload);
+    dataCache.invalidateMany(['enrollments', 'classes', 'leads', 'analytics', 'audit-logs']);
+    window.dispatchEvent(new Event('enrollment-requests-updated'));
+    return res.data?.data;
+  }
+
+  /**
+   * Giáo vụ / Admin xác nhận duyệt & xếp lớp chính thức từ yêu cầu đăng ký nhập học
+   */
+  static async approveEnrollmentRequest(
+    requestId: number,
+    payload: ApproveEnrollmentRequestPayload
+  ): Promise<{
+    request: EnrollmentRequestItem;
+    enrollment: ClassEnrollmentItem;
+    receipt: PaymentReceipt | null;
+  }> {
+    const res = await apiClient.post<any>(`/enrollments/requests/${requestId}/approve`, payload);
+    dataCache.invalidateMany(['enrollments', 'receipts', 'classes', 'leads', 'analytics', 'audit-logs']);
+    window.dispatchEvent(new Event('enrollment-requests-updated'));
+    return res.data?.data;
+  }
+
+  /**
+   * Giáo vụ / Admin từ chối yêu cầu đăng ký nhập học (kèm lý do)
+   */
+  static async rejectEnrollmentRequest(
+    requestId: number,
+    reason: string
+  ): Promise<EnrollmentRequestItem> {
+    const res = await apiClient.post<any>(`/enrollments/requests/${requestId}/reject`, { reason });
+    dataCache.invalidateMany(['enrollments', 'leads', 'audit-logs']);
+    window.dispatchEvent(new Event('enrollment-requests-updated'));
     return res.data?.data;
   }
 

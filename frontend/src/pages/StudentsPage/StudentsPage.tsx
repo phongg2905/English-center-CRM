@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   User,
   Save,
+  ClipboardList,
 } from 'lucide-react';
 import { AcademicService } from '../../services/academic.service';
 import type {
@@ -26,6 +27,8 @@ import type {
   CourseItem,
   PaymentReceipt,
   EnrollmentStatus,
+  EnrollmentRequestItem,
+  EnrollmentRequestSummary,
 } from '../../types/academic';
 import {
   EnrollStudentWizardModal,
@@ -33,6 +36,8 @@ import {
   ReceiptPrintModal,
   TransferClassModal,
 } from '../ClassesPage';
+import { EnrollmentRequestsPanel } from './EnrollmentRequestsPanel';
+import { EnrollmentRequestModal } from './EnrollmentRequestModal';
 import { Button, TableSkeleton, PaginationBar } from '../../components/ui';
 import { useAuth } from '../../hooks/useAuth';
 import { hasRequiredRole, ACTION_PERMISSIONS } from '../../config/rbac.config';
@@ -50,7 +55,10 @@ const ENROLLMENT_STATUS_LABELS: Record<
 
 export const StudentsPage: React.FC = () => {
   const { user } = useAuth();
+  const isTeacher = user?.role === 'TEACHER';
   const canEnroll = hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_STUDENT);
+  const canSubmitRequest = hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_REQUEST_SUBMIT);
+  const canReviewRequest = hasRequiredRole(user?.role, ACTION_PERMISSIONS.ENROLL_REQUEST_REVIEW);
   const canRecordPayment = hasRequiredRole(user?.role, ACTION_PERMISSIONS.RECORD_PAYMENT);
   const canTransfer = hasRequiredRole(user?.role, ACTION_PERMISSIONS.CLASS_TRANSFER);
   const canViewTuition = hasRequiredRole(user?.role, ACTION_PERMISSIONS.VIEW_TUITION);
@@ -89,6 +97,22 @@ export const StudentsPage: React.FC = () => {
   // Modals state
   const [searchParams, setSearchParams] = useSearchParams();
   const [isEnrollWizardOpen, setIsEnrollWizardOpen] = useState<boolean>(false);
+  const [isRequestModalOpen, setIsRequestModalOpen] = useState<boolean>(false);
+  const [activeSection, setActiveSection] = useState<'ENROLLED_LIST' | 'REQUESTS'>(() =>
+    searchParams.get('tab') === 'REQUESTS' ? 'REQUESTS' : 'ENROLLED_LIST'
+  );
+  const [requestFilter, setRequestFilter] = useState('OPEN');
+  const [requestError, setRequestError] = useState(false);
+  const [enrollmentRequests, setEnrollmentRequests] = useState<EnrollmentRequestItem[]>([]);
+  const [requestSummary, setRequestSummary] = useState<EnrollmentRequestSummary>({
+    pendingApprovalCount: 0,
+    awaitingPlacementCount: 0,
+    approvedCount: 0,
+    rejectedCount: 0,
+    totalOpenCount: 0,
+    totalPendingDeposit: 0,
+  });
+  const [isRequestsLoading, setIsRequestsLoading] = useState<boolean>(canSubmitRequest);
   const [preselectedLeadId, setPreselectedLeadId] = useState<number | undefined>(undefined);
   const [preselectedCourseId, setPreselectedCourseId] = useState<number | undefined>(undefined);
   const [selectedEnrollmentForPayment, setSelectedEnrollmentForPayment] =
@@ -114,8 +138,24 @@ export const StudentsPage: React.FC = () => {
     const enrollLeadIdParam = searchParams.get('enrollLeadId');
     const courseIdParam = searchParams.get('courseId');
     const searchParam = searchParams.get('search');
+    const tabParam = searchParams.get('tab');
     let mutated = false;
     const nextParams = new URLSearchParams(searchParams);
+
+    if (isTeacher && searchParams.get('scope') === 'active') {
+      setSelectedStatusFilter('ACTIVE');
+      nextParams.delete('scope');
+      mutated = true;
+    }
+
+    if (tabParam === 'REQUESTS' && canSubmitRequest) {
+      setActiveSection('REQUESTS');
+      const status = searchParams.get('status');
+      setRequestFilter(status && ['PENDING_APPROVAL', 'AWAITING_PLACEMENT', 'DEPOSIT'].includes(status) ? status : 'OPEN');
+      nextParams.delete('status');
+      nextParams.delete('tab');
+      mutated = true;
+    }
 
     if (searchParam !== null && searchParam.trim()) {
       setSearchQuery(searchParam.trim());
@@ -140,7 +180,7 @@ export const StudentsPage: React.FC = () => {
     if (mutated) {
       setSearchParams(nextParams, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, canSubmitRequest, isTeacher]);
 
   const handleOpenProfileModal = (en: ClassEnrollmentItem) => {
     setSelectedEnrollmentForProfile(en);
@@ -157,7 +197,7 @@ export const StudentsPage: React.FC = () => {
 
   const handleSaveStudentProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEnrollmentForProfile) return;
+    if (!canEnroll || !selectedEnrollmentForProfile) return;
     try {
       setIsSavingProfile(true);
       setError(null);
@@ -220,8 +260,14 @@ export const StudentsPage: React.FC = () => {
   };
 
   // Load Data (tận dụng Smart Cache trừ khi forceRefresh = true)
+  const latestLoad = useRef(0);
   const loadData = useCallback(async (showSilent = false, forceRefresh = false) => {
+    const id = ++latestLoad.current;
     try {
+      if (canSubmitRequest) {
+        setIsRequestsLoading(true);
+        setRequestError(false);
+      }
       const hasCached = Boolean(AcademicService.peekEnrollments());
       if (!showSilent && !hasCached) {
         setIsLoading(true);
@@ -230,16 +276,26 @@ export const StudentsPage: React.FC = () => {
       }
       setError(null);
 
-      const [enrollmentList, classList, courseList] = await Promise.all([
+      const [enrollmentList, classList, courseList, intake] = await Promise.all([
         AcademicService.getEnrollments(undefined, { forceRefresh }),
         AcademicService.getClasses(undefined, { forceRefresh }),
         AcademicService.getCourses(undefined, { forceRefresh }),
+        canSubmitRequest ? AcademicService.getEnrollmentRequests().catch(() => null) : null,
       ]);
+      if (id !== latestLoad.current) return;
 
       setEnrollments(enrollmentList);
       setClasses(classList);
       setCourses(courseList);
+
+      if (intake) {
+        setEnrollmentRequests(intake.requests);
+        setRequestSummary(intake.summary);
+      } else if (canSubmitRequest) {
+        setRequestError(true);
+      }
     } catch (err: any) {
+      if (id !== latestLoad.current) return;
       console.error('Lỗi khi tải dữ liệu học viên:', err);
       setError(
         err?.response?.data?.message ||
@@ -247,10 +303,13 @@ export const StudentsPage: React.FC = () => {
           'Không thể tải danh sách học viên từ máy chủ.'
       );
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (id === latestLoad.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+        setIsRequestsLoading(false);
+      }
     }
-  }, []);
+  }, [canSubmitRequest]);
 
   useEffect(() => {
     loadData();
@@ -296,7 +355,7 @@ export const StudentsPage: React.FC = () => {
   }, [isFilterPopoverOpen]);
 
   // Filtered list
-  const filteredEnrollments = useMemo(() => {
+  const matchingEnrollments = useMemo(() => {
     return enrollments.filter((en) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
@@ -330,10 +389,6 @@ export const StudentsPage: React.FC = () => {
         if (en.paymentStatus !== selectedPaymentStatusFilter) return false;
       }
 
-      if (selectedStatusFilter !== 'ALL') {
-        if (en.status !== selectedStatusFilter) return false;
-      }
-
       return true;
     });
   }, [
@@ -342,8 +397,18 @@ export const StudentsPage: React.FC = () => {
     selectedCourseFilter,
     selectedClassFilter,
     selectedPaymentStatusFilter,
-    selectedStatusFilter,
   ]);
+
+  const currentEnrollments = useMemo(() => {
+    const ids = new Set(classes.filter(c => !['COMPLETED', 'CANCELLED'].includes(c.status)).map(c => c.id));
+    return matchingEnrollments.filter(e => e.status === 'ENROLLED' && ids.has(e.classId));
+  }, [classes, matchingEnrollments]);
+
+  const filteredEnrollments = useMemo(() => {
+    if (selectedStatusFilter === 'ACTIVE') return currentEnrollments;
+    if (selectedStatusFilter === 'ALL') return matchingEnrollments;
+    return matchingEnrollments.filter(e => e.status === selectedStatusFilter);
+  }, [matchingEnrollments, currentEnrollments, selectedStatusFilter]);
 
   const paginatedEnrollments = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -428,7 +493,82 @@ export const StudentsPage: React.FC = () => {
   };
 
   return (
-    <div className="students-page-container">
+    <div className={isTeacher ? 'students-page-container teacher-students' : 'students-page-container'}>
+      {/* Top Section Tabs (chỉ hiện với ADMIN / SALES / ACADEMIC) */}
+      {canSubmitRequest && (
+        <div className="students-section-tabs">
+          <button
+            type="button"
+            className={`students-sec-tab ${activeSection === 'ENROLLED_LIST' ? 'active' : ''}`}
+            onClick={() => setActiveSection('ENROLLED_LIST')}
+          >
+            <GraduationCap size={15} />
+            <span>Danh sách học viên</span>
+            <span className="students-sec-badge">{enrollments.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`students-sec-tab ${activeSection === 'REQUESTS' ? 'active' : ''}`}
+            onClick={() => setActiveSection('REQUESTS')}
+          >
+            <ClipboardList size={15} />
+            <span>Đăng ký nhập học</span>
+            {!requestError && !error && requestSummary.totalOpenCount > 0 && (
+              <span className="students-sec-badge alert">{requestSummary.totalOpenCount}</span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {activeSection === 'REQUESTS' && canSubmitRequest ? (
+        <>
+          {statusFeedback && (
+            <div
+              style={{
+                marginBottom: '12px',
+                padding: '10px 14px',
+                borderRadius: '10px',
+                background: '#ecfdf5',
+                border: '1px solid #a7f3d0',
+                color: '#065f46',
+                fontSize: '13px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+            >
+              <CheckCircle2 size={16} />
+              <span>{statusFeedback}</span>
+            </div>
+          )}
+          {(requestError || error) ? (
+            <div role="alert" className="students-error-notice">
+              <AlertCircle size={16} />
+              <span>{error || 'Không tải được hồ sơ nhập học.'}</span>
+              <button type="button" className="er-pill" onClick={() => loadData(true, true)}>Thử lại</button>
+            </div>
+          ) : (
+          <EnrollmentRequestsPanel
+            key={requestFilter}
+            initialFilter={requestFilter}
+            requests={enrollmentRequests}
+            summary={requestSummary}
+            classes={classes}
+            canReview={canReviewRequest}
+            canSubmit={canSubmitRequest}
+            isLoading={isRequestsLoading}
+            onRefresh={() => loadData(true, true)}
+            onOpenNewRequest={() => setIsRequestModalOpen(true)}
+            onReviewed={async (msg) => {
+              setStatusFeedback(msg);
+              setTimeout(() => setStatusFeedback(null), 4500);
+              await loadData(true, true);
+            }}
+          />
+          )}
+        </>
+      ) : (
+        <>
       {/* 1. STRIPE / LINEAR COMPACT TOOLBAR */}
       <div className="students-compact-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '4px' }}>
@@ -557,6 +697,7 @@ export const StudentsPage: React.FC = () => {
                         className="popover-select"
                       >
                         <option value="ALL">Tất cả trạng thái</option>
+                        {isTeacher && <option value="ACTIVE">Đang học trong lớp phụ trách</option>}
                         <option value="ENROLLED">Đang theo học (ENROLLED)</option>
                         <option value="COMPLETED">Đã hoàn thành (COMPLETED)</option>
                         <option value="TRANSFERRED">Đã chuyển lớp (TRANSFERRED)</option>
@@ -601,7 +742,7 @@ export const StudentsPage: React.FC = () => {
             <span>Xuất file</span>
           </button>
 
-          {canEnroll && (
+          {canEnroll ? (
             <Button
               variant="primary"
               size="md"
@@ -618,7 +759,24 @@ export const StudentsPage: React.FC = () => {
             >
               Xếp Lớp Học Viên
             </Button>
-          )}
+          ) : canSubmitRequest ? (
+            <Button
+              variant="primary"
+              size="md"
+              iconLeft={<Plus size={15} />}
+              onClick={() => setIsRequestModalOpen(true)}
+              style={{
+                background: '#4f46e5',
+                boxShadow: '0 2px 8px rgba(79, 70, 229, 0.25)',
+                fontWeight: 600,
+                padding: '7px 14px',
+                borderRadius: '10px',
+                fontSize: '13px',
+              }}
+            >
+              Gửi Yêu Cầu Nhập Học
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -633,25 +791,25 @@ export const StudentsPage: React.FC = () => {
         }}
       >
         {[
-          { code: 'ALL', label: `Tất cả (${enrollments.length})` },
+          { code: 'ALL', label: `Tất cả (${matchingEnrollments.length})` },
           {
-            code: 'ENROLLED',
-            label: `Đang theo học (${enrollments.filter((e) => e.status === 'ENROLLED').length})`,
+            code: isTeacher ? 'ACTIVE' : 'ENROLLED',
+            label: `Đang theo học (${isTeacher ? currentEnrollments.length : matchingEnrollments.filter((e) => e.status === 'ENROLLED').length})`,
           },
           {
             code: 'COMPLETED',
-            label: `Đã hoàn thành (${enrollments.filter((e) => e.status === 'COMPLETED').length})`,
+            label: `Đã hoàn thành (${matchingEnrollments.filter((e) => e.status === 'COMPLETED').length})`,
           },
           {
             code: 'TRANSFERRED',
             label: `Đã chuyển lớp (${
-              enrollments.filter((e) => e.status === 'TRANSFERRED').length
+              matchingEnrollments.filter((e) => e.status === 'TRANSFERRED').length
             })`,
           },
           {
             code: 'DROPPED',
             label: `Bảo lưu / Thôi học (${
-              enrollments.filter((e) => e.status === 'DROPPED').length
+              matchingEnrollments.filter((e) => e.status === 'DROPPED').length
             })`,
           },
         ].map((pill) => {
@@ -1077,6 +1235,24 @@ export const StudentsPage: React.FC = () => {
         onPrintReceipt={(receipt, en) => {
           setReceiptForPrint(receipt);
           setEnrollmentForPrint(en);
+        }}
+      />
+        </>
+      )}
+
+      {/* Modal Gửi Yêu Cầu Đăng Ký Nhập Học (Sales / Admin / Academic) */}
+      <EnrollmentRequestModal
+        isOpen={isRequestModalOpen}
+        onClose={() => setIsRequestModalOpen(false)}
+        onSuccess={async (created) => {
+          setActiveSection('REQUESTS');
+          setStatusFeedback(
+            created.requestedClassCode
+              ? `Đã gửi yêu cầu xếp lớp [${created.requestedClassCode}] chờ Giáo vụ xác nhận!`
+              : 'Đã chuyển học viên sang danh sách chờ Giáo vụ xếp lớp!'
+          );
+          setTimeout(() => setStatusFeedback(null), 4500);
+          await loadData(true, true);
         }}
       />
 

@@ -97,6 +97,8 @@ export interface ShiftSlotAvailability {
 }
 
 export interface PlacementTestFilterQuery {
+  leadId?: number;
+  assignedSalesId?: number;
   date?: string;
   startDate?: string;
   endDate?: string;

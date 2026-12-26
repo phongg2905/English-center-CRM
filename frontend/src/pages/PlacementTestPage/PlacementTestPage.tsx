@@ -8,12 +8,12 @@ import {
   List,
   X,
 } from 'lucide-react';
+import { collectPages } from '../../utils/collectPages';
+import { examQueueFor, examQueues, type ExamQueue } from '../../utils/examQueue';
 import { PlacementTestService } from '../../services/placement-test.service';
 import type {
   PlacementTestWithDetails,
   ShiftSlotAvailability,
-  TestType,
-  AttendanceStatus,
 } from '../../types/placement-test';
 import { PlacementTestCalendar } from './PlacementTestCalendar';
 import { CandidateRosterTable } from './CandidateRosterTable';
@@ -31,6 +31,20 @@ export const PlacementTestPage: React.FC = () => {
   const isTeacher = String(user?.role || '').toUpperCase() === 'TEACHER';
   const canBookTest = hasRequiredRole(user?.role, ACTION_PERMISSIONS.TEST_BOOK);
   const [searchParams, setSearchParams] = useSearchParams();
+  const isAcademic = user?.role?.toUpperCase() === 'ACADEMIC';
+  const testId = Number(searchParams.get('testId')) || null;
+  const queue = (Object.keys(examQueues) as ExamQueue[]).find(key => key === searchParams.get('queue'));
+  const assigned = isTeacher && searchParams.get('queue') === 'ASSIGNED';
+  const focused = Boolean(testId || queue || assigned);
+  const clearFocus = () => {
+    if (!focused) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('queue');
+    next.delete('testId');
+    setSearchParams(next, { replace: true });
+  };
+  const latestLoad = React.useRef(0);
+  const [loadError, setLoadError] = useState('');
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(() => getMondayOfWeek(new Date()));
   const [tests, setTests] = useState<PlacementTestWithDetails[]>([]);
   const [availabilitySlots, setAvailabilitySlots] = useState<ShiftSlotAvailability[]>([]);
@@ -42,7 +56,7 @@ export const PlacementTestPage: React.FC = () => {
   const [selectedAttendance, setSelectedAttendance] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [quickDateFilter, setQuickDateFilter] = useState<'today' | 'tomorrow' | 'week' | 'all'>(
-    isTeacher ? 'all' : 'week'
+    isTeacher || focused ? 'all' : 'week'
   );
 
   // Selected shift for drill-down into Candidate Roster
@@ -53,7 +67,7 @@ export const PlacementTestPage: React.FC = () => {
   } | null>(null);
 
   // View Mode: 'calendar' (Calendar + Roster) vs 'table' (Pure Roster)
-  const [viewMode, setViewMode] = useState<'calendar' | 'table'>(isTeacher ? 'table' : 'calendar');
+  const [viewMode, setViewMode] = useState<'calendar' | 'table'>(isTeacher || focused ? 'table' : 'calendar');
 
   // Quick Booking Modal State
   const [isBookingOpen, setIsBookingOpen] = useState<boolean>(false);
@@ -72,7 +86,7 @@ export const PlacementTestPage: React.FC = () => {
     let mutated = false;
     const nextParams = new URLSearchParams(searchParams);
 
-    if (bookLeadIdParam) {
+    if (bookLeadIdParam && canBookTest) {
       const parsedId = Number(bookLeadIdParam);
       if (!Number.isNaN(parsedId) && parsedId > 0) {
         setBookingPreselect({ leadId: parsedId });
@@ -93,49 +107,41 @@ export const PlacementTestPage: React.FC = () => {
     if (mutated) {
       setSearchParams(nextParams, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, canBookTest]);
 
-  // Fetch placement tests & availability
+  // Calendar capacity is independent of attendance and candidate filters.
   const loadData = useCallback(async (silent = false) => {
-    try {
-      if (!silent) setIsLoading(true);
-
-      const weekStartStr = formatLocalDate(currentWeekStart);
-      const weekEnd = new Date(currentWeekStart);
-      weekEnd.setDate(weekEnd.getDate() + 14); // 2-week window
-      const weekEndStr = formatLocalDate(weekEnd);
-
-      const filterParams: any = {
-        limit: 100,
-        sortBy: 'test_date',
-        sortOrder: 'ASC',
-      };
-
-      if (selectedTestType !== 'ALL') filterParams.testType = selectedTestType as TestType;
-      if (selectedAttendance !== 'ALL') filterParams.attendanceStatus = selectedAttendance as AttendanceStatus;
-
-      const [testsRes, availRes] = await Promise.all([
-        PlacementTestService.getTests(filterParams, { forceRefresh: silent }),
-        PlacementTestService.getAvailability(weekStartStr, weekEndStr, undefined, { forceRefresh: silent }),
-      ]);
-
-      const loadedTests = Array.isArray(testsRes)
-        ? testsRes
-        : testsRes?.tests && Array.isArray(testsRes.tests)
-          ? testsRes.tests
-          : [];
-
-      setTests(loadedTests);
-      setAvailabilitySlots(availRes || []);
-    } catch (err) {
-      console.error('Lỗi khi tải dữ liệu ca thi:', err);
-    } finally {
-      if (!silent) setIsLoading(false);
+    const id = ++latestLoad.current;
+    if (!silent) setIsLoading(true);
+    setLoadError('');
+    const weekEnd = new Date(currentWeekStart);
+    weekEnd.setDate(weekEnd.getDate() + 14);
+    const [roster, availability] = await Promise.allSettled([
+      collectPages(async page => {
+        const result = await PlacementTestService.getTests(
+          { page, limit: 100, sortBy: 'test_date', sortOrder: 'ASC' },
+          { forceRefresh: silent }
+        );
+        return { items: result.tests, totalPages: result.totalPages };
+      }, () => id === latestLoad.current),
+      isTeacher ? Promise.resolve([]) : PlacementTestService.getAvailability(formatLocalDate(currentWeekStart), formatLocalDate(weekEnd),
+        undefined, { forceRefresh: silent }),
+    ]);
+    if (id !== latestLoad.current) return;
+    if (roster.status === 'fulfilled') {
+      setTests(isTeacher ? roster.value.filter(t => t.examinerId === user?.id) : roster.value);
     }
-  }, [currentWeekStart, selectedTestType, selectedAttendance]);
+    else setLoadError('Chưa tải được danh sách thí sinh. Vui lòng làm mới.');
+    setAvailabilitySlots(availability.status === 'fulfilled' ? availability.value : []);
+    if (availability.status === 'rejected' && roster.status === 'fulfilled') {
+      setLoadError('Chưa tải được sức chứa phòng thi. Vui lòng làm mới.');
+    }
+    setIsLoading(false);
+  }, [currentWeekStart, isTeacher, user?.id]);
 
   useEffect(() => {
     loadData();
+    return () => { latestLoad.current++; };
   }, [loadData]);
 
   // Calendar Navigation
@@ -172,7 +178,30 @@ export const PlacementTestPage: React.FC = () => {
 
   // Filtered candidate list based on active filters, searchQuery, and selectedShift
   const q = searchQuery.trim().toLowerCase();
+  const today = formatLocalDate(new Date());
+  const chooseTeacherQueue = (key: ExamQueue | '') => {
+    setSearchParams(key ? { queue: key } : {}, { replace: true });
+    setSelectedAttendance('ALL');
+    setSelectedTestType('ALL');
+    setSelectedRoom('ALL');
+    setSearchQuery('');
+    setQuickDateFilter('all');
+    setViewMode('table');
+  };
+  const rooms = [...new Set(tests.map(test => test.room).filter((room): room is string => !!room))].sort();
+  const calendarTests = tests.filter(test => test.attendanceStatus !== 'CANCELLED');
+  const calendarEnd = new Date(currentWeekStart);
+  calendarEnd.setDate(calendarEnd.getDate() + 6);
+  const weekStart = formatLocalDate(currentWeekStart);
+  const weekEnd = formatLocalDate(calendarEnd);
+  const weekSlots = availabilitySlots.filter(slot => slot.testDate >= weekStart && slot.testDate <= weekEnd);
   const filteredCandidates = tests.filter((t) => {
+    if (testId && t.id !== testId) return false;
+    if (assigned && !examQueueFor(t, today)) return false;
+    if (queue && examQueueFor(t, today) !== queue) return false;
+    if (selectedTestType !== 'ALL' && t.testType !== selectedTestType) return false;
+    if (selectedAttendance !== 'ALL' && t.attendanceStatus !== selectedAttendance) return false;
+    if (selectedRoom !== 'ALL' && t.room !== selectedRoom) return false;
     const itemDate = (t.testDate || '').split('T')[0];
 
     // Search query filter (matches candidate name, phone, email, room, consultant, suggested course)
@@ -193,23 +222,11 @@ export const PlacementTestPage: React.FC = () => {
     if (selectedShift) {
       if (itemDate !== selectedShift.date) return false;
       if (t.timeSlot !== selectedShift.timeSlot) return false;
-      if (selectedShift.room && t.room) {
-        const r1 = t.room.toLowerCase();
-        const r2 = selectedShift.room.toLowerCase();
-        if (!r1.includes(r2) && !r2.includes(r1)) return false;
-      }
+      if (selectedShift.room && (t.room || 'Phòng Lab 201') !== selectedShift.room) return false;
       return true;
     }
 
-    // Filter by room if room dropdown filter is selected (unless 'ALL')
-    if (selectedRoom !== 'ALL' && t.room) {
-      const r1 = t.room.toLowerCase();
-      const r2 = selectedRoom.toLowerCase();
-      if (!r1.includes(r2) && !r2.includes(r1)) return false;
-    }
-
-    // 2. If no specific shift selected and not searching globally, filter according to quickDateFilter:
-    if (!q) {
+    if (!q || focused) {
       if (quickDateFilter === 'today') {
         const todayStr = formatLocalDate(new Date());
         if (itemDate !== todayStr) return false;
@@ -219,11 +236,7 @@ export const PlacementTestPage: React.FC = () => {
         const tomorrowStr = formatLocalDate(tomorrow);
         if (itemDate !== tomorrowStr) return false;
       } else if (quickDateFilter === 'week') {
-        const weekStartStr = formatLocalDate(currentWeekStart);
-        const weekEnd = new Date(currentWeekStart);
-        weekEnd.setDate(weekEnd.getDate() + 6);
-        const weekEndStr = formatLocalDate(weekEnd);
-        if (itemDate < weekStartStr || itemDate > weekEndStr) return false;
+        if (itemDate < weekStart || itemDate > weekEnd) return false;
       }
     }
 
@@ -231,32 +244,36 @@ export const PlacementTestPage: React.FC = () => {
   });
 
   return (
-    <div className="placement-test-page">
-      {/* Teacher scope notice */}
+    <div className={'placement-test-page' + (isAcademic || isTeacher ? ' academic-tests' : '') + (isTeacher ? ' teacher-tests' : '')}>
+      {loadError && <div role="alert" className="pt-load-error">{loadError}</div>}
       {isTeacher && (
-        <div
-          style={{
-            padding: '10px 14px',
-            borderRadius: '10px',
-            background: '#eef2ff',
-            border: '1px solid #c7d2fe',
-            color: '#3730a3',
-            fontSize: '13px',
-            fontWeight: 600,
-          }}
-        >
-          Hiển thị danh sách thí sinh Placement Test được Giáo vụ phân công cho bạn phụ trách chấm thi & đánh giá năng lực.
-        </div>
+        <section className="teacher-exam-filters" aria-label="Lượt thi được phân công">
+          {(['', 'PENDING_SCORE', 'OVERDUE', 'UPCOMING'] as const).map(key => (
+            <button key={key} type="button"
+              aria-pressed={viewMode === 'table' && !testId && !assigned && (queue ?? '') === key}
+              onClick={() => chooseTeacherQueue(key)}>
+              {key ? examQueues[key] : 'Tất cả lượt thi'}
+              <strong>{isLoading ? '…' : key ? tests.filter(test => examQueueFor(test, today) === key).length : tests.length}</strong>
+            </button>
+          ))}
+        </section>
       )}
 
       {/* Capacity Alert (displays when shifts are full) */}
-      {!isTeacher && <ShiftCapacityAlert slots={availabilitySlots} tests={tests} />}
+      {!isTeacher && viewMode === 'calendar' && !isLoading && (
+        <ShiftCapacityAlert slots={weekSlots} onSelect={setSelectedShift} />
+      )}
 
       {/* Unified Action & Filter Toolbar (Dual-Wing) */}
       <div className="pt-filter-card">
         {/* Top Row: Date Pills (Left) + View Toggle & Action Buttons (Right) */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           {/* Left Wing: Quick Date Pills */}
+          {focused ? (
+            <button type="button" className="pt-focus" onClick={clearFocus} title="Bỏ lọc, xem tất cả lượt thi">
+              {testId ? 'Lượt thi #' + testId : assigned ? 'Cần xử lý' : queue && examQueues[queue]} <X size={14} />
+            </button>
+          ) : (
           <div className="pt-date-pills">
             <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', alignSelf: 'center', marginRight: '6px' }}>
               Thời gian:
@@ -265,54 +282,71 @@ export const PlacementTestPage: React.FC = () => {
               type="button"
               className={`pt-date-pill ${quickDateFilter === 'week' ? 'active' : ''}`}
               onClick={() => {
+                handleToday();
+                setSearchQuery('');
                 setQuickDateFilter('week');
                 setSelectedShift(null);
               }}
             >
-              Tuần Này
+              Tuần này
             </button>
             <button
               type="button"
               className={`pt-date-pill ${quickDateFilter === 'today' ? 'active' : ''}`}
               onClick={() => {
+                setViewMode('table');
+                setSearchQuery('');
                 setQuickDateFilter('today');
                 setSelectedShift(null);
               }}
             >
-              Hôm Nay
+              Hôm nay
             </button>
             <button
               type="button"
               className={`pt-date-pill ${quickDateFilter === 'tomorrow' ? 'active' : ''}`}
               onClick={() => {
+                setViewMode('table');
+                setSearchQuery('');
                 setQuickDateFilter('tomorrow');
                 setSelectedShift(null);
               }}
             >
-              Ngày Mai
+              Ngày mai
             </button>
             <button
               type="button"
               className={`pt-date-pill ${quickDateFilter === 'all' ? 'active' : ''}`}
               onClick={() => {
+                setViewMode('table');
+                setSearchQuery('');
                 setQuickDateFilter('all');
                 setSelectedShift(null);
               }}
             >
-              Tất Cả Ca
+              Tất cả
             </button>
           </div>
 
+          )}
           {/* Right Wing: View Toggle & Action Buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <div className="pt-view-toggle">
               <button
                 type="button"
                 className={`pt-view-toggle-btn ${viewMode === 'calendar' ? 'active' : ''}`}
-                onClick={() => setViewMode('calendar')}
+                onClick={() => {
+                  clearFocus();
+                  setSelectedRoom('ALL');
+                  setSelectedAttendance('ALL');
+                  setSelectedTestType('ALL');
+                  setSearchQuery('');
+                  setQuickDateFilter('week');
+                  setViewMode('calendar');
+                }}
               >
                 <LayoutGrid size={15} />
-                Lịch Tuần (Calendar)
+                Lịch tuần
               </button>
               <button
                 type="button"
@@ -320,7 +354,7 @@ export const PlacementTestPage: React.FC = () => {
                 onClick={() => setViewMode('table')}
               >
                 <List size={15} />
-                Danh Sách Điểm Danh ({filteredCandidates.length})
+                Thí sinh ({filteredCandidates.length})
               </button>
             </div>
 
@@ -343,7 +377,7 @@ export const PlacementTestPage: React.FC = () => {
                 onClick={() => handleOpenBookingModal()}
               >
                 <Plus size={15} />
-                Đặt Lịch Hẹn Test Mới
+                Đặt lịch thi
               </button>
             )}
           </div>
@@ -353,31 +387,26 @@ export const PlacementTestPage: React.FC = () => {
         <div className="pt-filter-row">
           {/* Room / Campus Filter */}
           <div className="pt-filter-group">
-            <span className="pt-filter-label">Phòng / Campus:</span>
+            <span className="pt-filter-label">Phòng</span>
             <select
               className="pt-select"
               value={selectedRoom}
-              onChange={(e) => setSelectedRoom(e.target.value)}
+              onChange={(e) => { setSelectedRoom(e.target.value); setViewMode('table'); }}
             >
-              <option value="ALL">Tất cả phòng & cơ sở</option>
-              <option value="Room 101 - Tầng 1">Room 101 - Tầng 1</option>
-              <option value="Room 102 - Tầng 1">Room 102 - Tầng 1</option>
-              <option value="Room 201 - Tầng 2">Room 201 - Tầng 2</option>
-              <option value="Phòng Lab 201">Phòng Lab 201 (Cơ sở Q.1)</option>
-              <option value="Phòng Lab 101">Phòng Lab 101 (Cơ sở Bình Thạnh)</option>
-              <option value="Phòng 302">Phòng 302 (Cơ sở Tân Bình)</option>
+              <option value="ALL">Tất cả phòng</option>
+              {rooms.map(room => <option key={room} value={room}>{room}</option>)}
             </select>
           </div>
 
           {/* Test Type Filter */}
           <div className="pt-filter-group">
-            <span className="pt-filter-label">Loại Bài Thi:</span>
+            <span className="pt-filter-label">Bài thi</span>
             <select
               className="pt-select"
               value={selectedTestType}
-              onChange={(e) => setSelectedTestType(e.target.value)}
+              onChange={(e) => { setSelectedTestType(e.target.value); setViewMode('table'); }}
             >
-              <option value="ALL">Tất cả loại bài thi</option>
+              <option value="ALL">Tất cả bài thi</option>
               <option value="IELTS">IELTS Placement Test</option>
               <option value="TOEIC">TOEIC Placement Test</option>
               <option value="GENERAL">Cambridge / Giao Tiếp (GENERAL)</option>
@@ -386,17 +415,17 @@ export const PlacementTestPage: React.FC = () => {
 
           {/* Attendance Status Filter */}
           <div className="pt-filter-group">
-            <span className="pt-filter-label">Trạng Thái:</span>
+            <span className="pt-filter-label">Điểm danh</span>
             <select
               className="pt-select"
               value={selectedAttendance}
-              onChange={(e) => setSelectedAttendance(e.target.value)}
+              onChange={(e) => { setSelectedAttendance(e.target.value); setViewMode('table'); }}
             >
               <option value="ALL">Tất cả trạng thái</option>
-              <option value="SCHEDULED">Đã lên lịch (SCHEDULED)</option>
-              <option value="PRESENT">Có mặt (PRESENT)</option>
-              <option value="ABSENT">Vắng mặt (ABSENT)</option>
-              <option value="CANCELLED">Đã hủy (CANCELLED)</option>
+              <option value="SCHEDULED">Đã lên lịch</option>
+              <option value="PRESENT">Có mặt</option>
+              <option value="ABSENT">Vắng mặt</option>
+              <option value="CANCELLED">Đã hủy</option>
             </select>
           </div>
 
@@ -410,6 +439,7 @@ export const PlacementTestPage: React.FC = () => {
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
+                if (e.target.value.trim()) setQuickDateFilter('all');
                 if (e.target.value.trim() && viewMode === 'calendar') {
                   setViewMode('table');
                 }
@@ -451,11 +481,11 @@ export const PlacementTestPage: React.FC = () => {
             onPrevWeek={handlePrevWeek}
             onNextWeek={handleNextWeek}
             onToday={handleToday}
-            availabilitySlots={availabilitySlots}
-            tests={tests}
+            availabilitySlots={weekSlots}
+            tests={calendarTests}
             selectedShift={selectedShift}
             onSelectShift={setSelectedShift}
-            onQuickBookSlot={(date, slot, room) => handleOpenBookingModal(date, slot, room)}
+            onQuickBookSlot={canBookTest ? (date, slot, room) => handleOpenBookingModal(date, slot, room) : undefined}
           />
         )
       )}
@@ -470,7 +500,7 @@ export const PlacementTestPage: React.FC = () => {
             onAttendanceChanged={() => loadData(true)}
             selectedShiftInfo={selectedShift}
             onClearShiftFilter={() => setSelectedShift(null)}
-            onAddCandidateToShift={(shift) => handleOpenBookingModal(shift.date, shift.timeSlot, shift.room, true)}
+            onAddCandidateToShift={canBookTest ? shift => handleOpenBookingModal(shift.date, shift.timeSlot, shift.room, true) : undefined}
           />
         )
       )}
@@ -480,7 +510,9 @@ export const PlacementTestPage: React.FC = () => {
         isOpen={Boolean(selectedShift)}
         onClose={() => setSelectedShift(null)}
         shiftInfo={selectedShift}
-        tests={tests}
+        maxCapacity={weekSlots.find(slot => slot.testDate === selectedShift?.date &&
+          slot.timeSlot === selectedShift.timeSlot && slot.room === selectedShift.room)?.maxCapacity}
+        tests={calendarTests}
         onAttendanceChanged={() => loadData(true)}
         onAddCandidateToShift={(shift) => handleOpenBookingModal(shift.date, shift.timeSlot, shift.room, true)}
       />

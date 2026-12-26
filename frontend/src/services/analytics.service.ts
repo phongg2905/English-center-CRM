@@ -4,8 +4,12 @@ import type {
   ExecutiveOverview,
   FunnelData,
   RevenueData,
+  RevenueReceiptsByPeriod,
   SalesConsultant,
   MarketingChannel,
+  MarketingChannelSummary,
+  MarketingCostItem,
+  UpsertMarketingCostsPayload,
   CapacityData,
   ExportReportType,
   ExportFormat,
@@ -95,6 +99,20 @@ export class AnalyticsService {
   }
 
   /**
+   * Lấy danh sách biên lai thanh toán chi tiết của một cột trong biểu đồ doanh thu
+   */
+  static async getRevenueReceiptsByPeriod(params: {
+    period?: 'day' | 'week' | 'month' | 'quarter' | 'year';
+    periodLabel?: string;
+    startDate?: string;
+    endDate?: string;
+    paymentMethod?: string;
+  }): Promise<RevenueReceiptsByPeriod> {
+    const res = await apiClient.get('/analytics/revenue/receipts', { params });
+    return res.data.data as RevenueReceiptsByPeriod;
+  }
+
+  /**
    * Lấy bảng xếp hạng hiệu suất tư vấn viên
    */
   static async getLeaderboard(
@@ -117,6 +135,54 @@ export class AnalyticsService {
   }
 
   /**
+   * Lấy báo cáo hiệu quả & ROI từng kênh Marketing (kèm tổng hợp meta)
+   */
+  static async getChannelROIWithMeta(
+    params?: {
+      startDate?: string;
+      endDate?: string;
+    },
+    options?: { forceRefresh?: boolean }
+  ): Promise<{
+    channels: MarketingChannel[];
+    summary: MarketingChannelSummary | null;
+    attributionNote?: string;
+  }> {
+    const key = dataCache.buildKey('analytics:channel-roi-meta', params || {});
+    return dataCache.getOrFetch(
+      key,
+      async () => {
+        const res = await apiClient.get('/analytics/channel-roi', { params });
+        return {
+          channels: (res.data.data || []) as MarketingChannel[],
+          summary: (res.data.meta?.summary || null) as MarketingChannelSummary | null,
+          attributionNote: res.data.meta?.attributionNote as string | undefined,
+        };
+      },
+      { forceRefresh: options?.forceRefresh }
+    );
+  }
+
+  /**
+   * Lấy chi phí marketing theo từng kênh trong một tháng (YYYY-MM)
+   */
+  static async getMarketingCosts(periodMonth?: string): Promise<MarketingCostItem[]> {
+    const res = await apiClient.get('/analytics/marketing-costs', {
+      params: periodMonth ? { periodMonth } : undefined,
+    });
+    return (res.data.data || []) as MarketingCostItem[];
+  }
+
+  /**
+   * Lưu / cập nhật chi phí marketing của một tháng (chỉ ADMIN)
+   */
+  static async saveMarketingCosts(payload: UpsertMarketingCostsPayload): Promise<MarketingCostItem[]> {
+    const res = await apiClient.put('/analytics/marketing-costs', payload);
+    this.invalidateCache();
+    return (res.data.data || []) as MarketingCostItem[];
+  }
+
+  /**
    * Lấy báo cáo hiệu quả từng kênh Marketing
    */
   static async getChannelROI(
@@ -126,15 +192,8 @@ export class AnalyticsService {
     },
     options?: { forceRefresh?: boolean }
   ): Promise<MarketingChannel[]> {
-    const key = dataCache.buildKey('analytics:channel-roi', params || {});
-    return dataCache.getOrFetch(
-      key,
-      async () => {
-        const res = await apiClient.get('/analytics/channel-roi', { params });
-        return res.data.data;
-      },
-      { forceRefresh: options?.forceRefresh }
-    );
+    const result = await this.getChannelROIWithMeta(params, options);
+    return result.channels;
   }
 
   /**

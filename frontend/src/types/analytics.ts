@@ -76,6 +76,36 @@ export interface RevenueData {
   byCourse: RevenueByCourse[];
 }
 
+export interface RevenueReceiptItem {
+  id: number;
+  receiptCode: string;
+  amount: number;
+  paymentMethod: string;
+  methodName: string;
+  transactionReference: string | null;
+  paidAt: string;
+  notes: string | null;
+  studentId: number;
+  studentCode: string;
+  studentName: string;
+  studentPhone: string;
+  sourceChannel: string;
+  classCode: string;
+  className: string;
+  courseCode: string;
+  courseName: string;
+  receiverName: string | null;
+  consultantName: string | null;
+}
+
+export interface RevenueReceiptsByPeriod {
+  period: 'day' | 'week' | 'month' | 'quarter' | 'year';
+  periodLabel: string;
+  totalAmount: number;
+  transactionCount: number;
+  receipts: RevenueReceiptItem[];
+}
+
 export interface SalesConsultant {
   rank: number;
   consultantId: number;
@@ -89,18 +119,62 @@ export interface SalesConsultant {
   averageDealValue: number;
 }
 
+export type MarketingChannelCode = 'FB_ADS' | 'WEBSITE' | 'HOTLINE' | 'WALK_IN' | 'REFERRAL';
+
 export interface MarketingChannel {
-  channel: string;
+  channel: MarketingChannelCode | 'DIRECT' | string;
   channelName: string;
+  isDirect: boolean;
   totalLeads: number;
   percentageOfLeads: number;
   enrolledCount: number;
-  conversionRate: number;
+  conversionRate: number | null;
   totalRevenue: number;
+  totalCost: number;
+  netRevenue: number;
+  roiPercentage: number | null;
+  costPerLead: number | null;
+  costPerEnrollment: number | null;
   averageTuitionPerEnrollment: number;
 }
 
+export interface MarketingChannelSummary {
+  marketingLeads: number;
+  marketingEnrolled: number;
+  marketingRevenue: number;
+  directEnrolled: number;
+  directRevenue: number;
+  totalRevenue: number;
+  totalCost: number;
+  netProfit: number;
+  overallRoiPercentage: number | null;
+  overallCpl: number | null;
+  overallCac: number | null;
+  hasCostData: boolean;
+}
+
+export interface MarketingCostItem {
+  channel: MarketingChannelCode;
+  channelName: string;
+  periodMonth: string;
+  amount: number;
+  notes: string;
+  updatedBy: number | null;
+  updatedByName: string | null;
+  updatedAt: string | null;
+}
+
+export interface UpsertMarketingCostsPayload {
+  periodMonth: string;
+  items: Array<{
+    channel: MarketingChannelCode;
+    amount: number;
+    notes?: string;
+  }>;
+}
+
 export interface ClassOccupancy {
+  timeSlot?: string;
   classId: number;
   classCode: string;
   className: string;

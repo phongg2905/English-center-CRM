@@ -31,6 +31,7 @@ import type {
   ScheduleDays,
   ClassStatus,
   EnrollmentStatus,
+  EnrollmentRequestItem,
 } from '../../types/academic';
 import type { TeacherOption } from '../../types/staff';
 import { Button, PaginationBar } from '../../components/ui';
@@ -108,6 +109,10 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
   const canEditClass =
     canEdit !== undefined ? canEdit : hasRequiredRole(user?.role, ACTION_PERMISSIONS.CLASS_EDIT);
   const canViewTuition = hasRequiredRole(user?.role, ACTION_PERMISSIONS.VIEW_TUITION);
+  const canReviewEnrollRequests = hasRequiredRole(
+    user?.role,
+    ACTION_PERMISSIONS.ENROLL_REQUEST_REVIEW
+  );
   const hasRosterActions = Boolean(onCollectPayment || onTransferClass || onPrintReceipt);
 
   const [activeTab, setActiveTab] = useState<'GENERAL' | 'ROSTER'>(initialTab);
@@ -116,6 +121,8 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
 
   // Roster State
   const [enrollments, setEnrollments] = useState<ClassEnrollmentItem[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<EnrollmentRequestItem[]>([]);
+  const [processingReqId, setProcessingReqId] = useState<number | null>(null);
   const [isLoadingRoster, setIsLoadingRoster] = useState<boolean>(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
   const [rosterSearch, setRosterSearch] = useState<string>('');
@@ -210,11 +217,76 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
     }
   }, []);
 
+  const loadPendingRequests = useCallback(
+    async (classId: number) => {
+      if (!canReviewEnrollRequests) {
+        setPendingRequests([]);
+        return;
+      }
+      try {
+        const res = await AcademicService.getEnrollmentRequests({
+          requestedClassId: classId,
+          status: 'PENDING_APPROVAL',
+        });
+        setPendingRequests(res.requests);
+      } catch {
+        setPendingRequests([]);
+      }
+    },
+    [canReviewEnrollRequests]
+  );
+
   useEffect(() => {
     if (isOpen && classItem) {
       loadRoster(classItem.id);
+      loadPendingRequests(classItem.id);
     }
-  }, [isOpen, classItem, loadRoster]);
+  }, [isOpen, classItem, loadRoster, loadPendingRequests]);
+
+  const handleQuickApproveRequest = async (req: EnrollmentRequestItem) => {
+    if (!classItem) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setProcessingReqId(req.id);
+    try {
+      const res = await AcademicService.approveEnrollmentRequest(req.id, {
+        classId: classItem.id,
+      });
+      setSuccessMsg(
+        res.receipt
+          ? `Đã duyệt ${req.studentName} vào lớp và tự xuất biên lai ${res.receipt.receiptCode}!`
+          : `Đã duyệt ${req.studentName} vào lớp ${classItem.classCode}!`
+      );
+      await Promise.all([loadRoster(classItem.id, true), loadPendingRequests(classItem.id)]);
+      onUpdated();
+    } catch (err: any) {
+      setErrorMsg(
+        err?.response?.data?.message || err?.message || 'Không thể duyệt yêu cầu vào lớp này.'
+      );
+    } finally {
+      setProcessingReqId(null);
+    }
+  };
+
+  const handleQuickRejectRequest = async (req: EnrollmentRequestItem) => {
+    if (!classItem) return;
+    const reason = window.prompt(`Nhập lý do từ chối yêu cầu của ${req.studentName}:`);
+    if (!reason || !reason.trim()) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setProcessingReqId(req.id);
+    try {
+      await AcademicService.rejectEnrollmentRequest(req.id, reason.trim());
+      setSuccessMsg(`Đã từ chối yêu cầu vào lớp của ${req.studentName}.`);
+      await loadPendingRequests(classItem.id);
+    } catch (err: any) {
+      setErrorMsg(
+        err?.response?.data?.message || err?.message || 'Không thể từ chối yêu cầu.'
+      );
+    } finally {
+      setProcessingReqId(null);
+    }
+  };
 
   const filteredRoster = useMemo(() => {
     return enrollments.filter((en) => {
@@ -500,6 +572,15 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
             <Users size={14} />
             <span>Học Viên Trong Lớp</span>
             <span className="drawer-tab-count-badge">{enrollments.length}</span>
+            {pendingRequests.length > 0 && (
+              <span
+                className="drawer-tab-count-badge"
+                style={{ background: '#ef4444', color: '#ffffff', marginLeft: '2px' }}
+                title={`${pendingRequests.length} yêu cầu chờ duyệt vào lớp này`}
+              >
+                +{pendingRequests.length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -765,6 +846,103 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
             </>
           ) : (
             /* TAB 2: STUDENT ROSTER */
+            <>
+            {canReviewEnrollRequests && pendingRequests.length > 0 && (
+              <div
+                className="drawer-section-card"
+                style={{
+                  padding: '14px 16px',
+                  marginBottom: '12px',
+                  background: '#eef2ff',
+                  border: '1px solid #c7d2fe',
+                }}
+              >
+                <div className="drawer-section-header" style={{ marginBottom: '10px' }}>
+                  <h4 className="drawer-section-title" style={{ color: '#3730a3' }}>
+                    <UserPlus size={15} style={{ color: '#4f46e5' }} />
+                    <span>Yêu Cầu Chờ Xác Nhận Vào Lớp ({pendingRequests.length})</span>
+                  </h4>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {pendingRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        background: '#ffffff',
+                        border: '1px solid #c7d2fe',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 700, fontSize: '13px', color: '#0f172a' }}>
+                          {req.studentName}{' '}
+                          <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#64748b' }}>
+                            ({req.studentCode} • {req.studentPhone})
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                          TVV: <strong>{req.consultantName || '—'}</strong>
+                          {req.depositAmount > 0 && (
+                            <span style={{ color: '#047857', marginLeft: '8px', fontWeight: 600 }}>
+                              • Đã cọc {req.depositAmount.toLocaleString('vi-VN')} đ (
+                              {req.depositPaymentMethod === 'BANK_TRANSFER' ? 'CK' : 'TM'})
+                            </span>
+                          )}
+                        </div>
+                        {req.notes && (
+                          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                            {req.notes}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          disabled={processingReqId === req.id}
+                          onClick={() => handleQuickApproveRequest(req)}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            border: '1px solid #a7f3d0',
+                            background: '#ecfdf5',
+                            color: '#047857',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {processingReqId === req.id ? 'Đang duyệt...' : 'Xác nhận vào lớp'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={processingReqId === req.id}
+                          onClick={() => handleQuickRejectRequest(req)}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '8px',
+                            border: '1px solid #fecaca',
+                            background: '#fef2f2',
+                            color: '#b91c1c',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Từ chối
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="drawer-section-card" style={{ padding: '18px' }}>
               <div className="drawer-section-header" style={{ marginBottom: '6px' }}>
                 <h4 className="drawer-section-title">
@@ -1141,6 +1319,7 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
                 </div>
               )}
             </div>
+            </>
           )}
         </div>
 

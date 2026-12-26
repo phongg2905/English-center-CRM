@@ -33,6 +33,7 @@ interface ShiftRosterModalProps {
     timeSlot: string;
     room?: string;
   } | null;
+  maxCapacity?: number;
   tests: PlacementTestWithDetails[];
   onAttendanceChanged: () => void;
   onAddCandidateToShift: (shift: { date: string; timeSlot: string; room?: string }) => void;
@@ -42,6 +43,7 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
   isOpen,
   onClose,
   shiftInfo,
+  maxCapacity = 10,
   tests,
   onAttendanceChanged,
   onAddCandidateToShift,
@@ -90,14 +92,13 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
     const sDate = (shiftInfo.date || '').split('T')[0];
     if (tDate !== sDate) return false;
     if (t.timeSlot !== shiftInfo.timeSlot) return false;
-    if (shiftInfo.room && t.room && t.room.toLowerCase() !== shiftInfo.room.toLowerCase()) return false;
+    if (shiftInfo.room && (t.room || 'Phòng Lab 201') !== shiftInfo.room) return false;
     return true;
   });
 
   const presentCount = shiftCandidates.filter((t) => t.attendanceStatus === 'PRESENT').length;
   const absentCount = shiftCandidates.filter((t) => t.attendanceStatus === 'ABSENT').length;
   const scheduledCount = shiftCandidates.filter((t) => t.attendanceStatus === 'SCHEDULED').length;
-  const maxCapacity = 10;
   const isFull = shiftCandidates.length >= maxCapacity;
 
   const handleUpdateAttendance = async (testId: number, newStatus: AttendanceStatus) => {
@@ -274,7 +275,7 @@ export const ShiftRosterModal: React.FC<ShiftRosterModalProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            {canBookTest && (
+            {canBookTest && !isFull && (
               <button
                 type="button"
                 className="pt-btn-primary"

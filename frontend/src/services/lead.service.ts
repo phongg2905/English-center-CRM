@@ -87,6 +87,8 @@ export class LeadService {
         if (query?.sourceChannel) params.append('sourceChannel', query.sourceChannel);
         if (query?.assignedSalesId) params.append('assignedSalesId', query.assignedSalesId.toString());
         if (query?.search) params.append('search', query.search);
+        if (query?.startDate) params.append('startDate', query.startDate);
+        if (query?.endDate) params.append('endDate', query.endDate);
         if (query?.page) params.append('page', query.page.toString());
         if (query?.limit) params.append('limit', query.limit.toString());
         if (query?.sortBy) params.append('sortBy', query.sortBy);
