@@ -4,7 +4,7 @@
   <img src="https://img.shields.io/badge/Project-EduFlow_CRM-F97316?style=for-the-badge" alt="EduFlow CRM" />
   <img src="https://img.shields.io/badge/Course-Quản_Lý_Dự_Án_Phần_Mềm-2563EB?style=for-the-badge" alt="Software Project Management" />
   <img src="https://img.shields.io/badge/Institution-PTIT_(Nhóm_8)-DC2626?style=for-the-badge" alt="PTIT Group 8" />
-  <img src="https://img.shields.io/badge/Version-2.0.0_(5_Sprints)-10B981?style=for-the-badge" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/Report-4_Sprints-10B981?style=for-the-badge" alt="Report 4 Sprints" />
   <a href="https://trello.com/b/LiLLbiz4"><img src="https://img.shields.io/badge/Trello_Board-Nhóm_8-0079BF?style=for-the-badge&logo=trello&logoColor=white" alt="Trello Board" /></a>
 </p>
 
@@ -223,16 +223,16 @@ english center CRM/
 
 ## 📚 5. Danh Mục Hồ Sơ Tài Liệu Kỹ Thuật & Quản Lý Dự Án
 
-Toàn bộ **15 tài liệu** của dự án được biên soạn bài bản theo tiêu chuẩn **PMBOK 7th Edition (PMI)** kết hợp **Agile/Scrum (5 Sprint: 28/09/2026 – 29/12/2026)**, đồng bộ trực tiếp với bảng [Trello Nhóm 8](https://trello.com/b/LiLLbiz4) và lưu trữ tại thư mục [`docs/`](./docs):
+Hồ sơ quản lý dự án dùng đường cơ sở **4 sprint (28/09–28/10/2026)** của báo cáo môn học.
 
 | Mã tài liệu | Tên tài liệu chuyên môn | Phân nhóm | Đường dẫn tra cứu |
 | :---: | :--- | :---: | :--- |
 | **`CHARTER-01`** | Bản Hiến chương Dự án Phần mềm (Software Project Charter) | Quản lý dự án | [Xem tài liệu](./docs/CHARTER-01_Ban_Hien_chuong_du_an_Project_Charter.md) |
-| **`PM-01`** | Kế hoạch Quản lý Tiến độ, Cấu trúc WBS, Đường găng CPM & Gantt 5 Sprint (v2.0) | Quản lý dự án | [Xem tài liệu](./docs/PM-01_Ke_hoach_quan_ly_tien_do_WBS_va_Gantt.md) |
-| **`PM-02`** | Ước lượng Nỗ lực (FPA IFPUG, PERT 3 điểm, Planning Poker) & Dự toán Ngân sách | Quản lý dự án | [Xem tài liệu](./docs/PM-02_Uoc_luong_no_luc_va_Du_toan_ngan_sach.md) |
+| **`PM-01`** | Kế hoạch tiến độ, WBS và CPM cho giai đoạn báo cáo 4 sprint | Quản lý dự án | [Xem tài liệu](./docs/PM-01_Ke_hoach_quan_ly_tien_do_WBS_va_Gantt.md) |
+| **`PM-02`** | Ước lượng nguồn lực và dự toán chi phí giai đoạn báo cáo | Quản lý dự án | [Xem tài liệu](./docs/PM-02_Uoc_luong_no_luc_va_Du_toan_ngan_sach.md) |
 | **`PM-03`** | Kế hoạch Quản lý Rủi ro, RBS & Sổ đăng ký Rủi ro EMV (Risk Register) | Quản lý dự án | [Xem tài liệu](./docs/PM-03_Ke_hoach_quan_ly_rui_ro_Risk_Register.md) |
-| **`PM-04`** | Đo lường Hiệu suất Dự án: Quản trị Giá trị Thu được (EVM) & Agile Metrics | Quản lý dự án | [Xem tài liệu](./docs/PM-04_Do_luong_hieu_suat_EVM_va_Agile_Metrics.md) |
-| **`PM-05`** | Kế hoạch Đảm bảo Chất lượng (QA/QC, CoQ, DoR/DoD) & Kiểm soát Thay đổi (CR) | Quản lý dự án | [Xem tài liệu](./docs/PM-05_Ke_hoach_QA_QC_va_Kiem_soat_thay_doi.md) |
+| **`PM-04`** | Đo lường hiệu suất bằng EVM tại các mốc M1–M4 | Quản lý dự án | [Xem tài liệu](./docs/PM-04_Do_luong_hieu_suat_EVM_va_Agile_Metrics.md) |
+| **`PM-05`** | Kế hoạch đảm bảo chất lượng và kiểm soát thay đổi | Quản lý dự án | [Xem tài liệu](./docs/PM-05_Ke_hoach_QA_QC_va_Kiem_soat_thay_doi.md) |
 | **`BA-01`** | Báo cáo Khảo sát Nghiệp vụ Thực tế & Phân tích Điểm nghẽn | Phân tích nghiệp vụ | [Xem tài liệu](./docs/BA-01_Khao_sat_nghiep_vu_va_diem_nghen.md) |
 | **`BA-02`** | Sơ đồ Quy trình Nghiệp vụ Tổng quan theo chuẩn BPMN 2.0 | Phân tích nghiệp vụ | [Xem tài liệu](./docs/BA-02_So_do_quy_trinh_nghiep_vu_tong_quan_BPMN.md) |
 | **`SRS-01`** | Đặc tả Yêu cầu Phần mềm (Functional & Non-Functional Requirements) | Đặc tả yêu cầu | [Xem tài liệu](./docs/SRS-01_Yeu_cau_chuc_nang_va_phi_chuc_nang.md) |
